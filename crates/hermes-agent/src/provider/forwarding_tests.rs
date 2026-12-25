@@ -88,3 +88,38 @@ async fn deepseek_calls_replace_only_the_retired_names() {
             .await;
     }
 }
+
+/// DeepSeek reasoning padding follows the model sent on the wire when `extra_body.model` overrides it.
+#[tokio::test]
+async fn deepseek_reasoning_padding_uses_wire_model_override() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400))
+        .mount(&server)
+        .await;
+    let provider =
+        GenericProvider::new(server.uri(), "k", "built-model").with_provider_profile("deepseek");
+    let messages = [Message::assistant("prior reply")];
+    for (effective, override_model, expects_padding) in [
+        ("deepseek-v3.2", "deepseek-flash", true),
+        ("deepseek-flash", "deepseek-v3.2", false),
+    ] {
+        let extra = serde_json::json!({ "model": override_model });
+        let _ = provider
+            .chat_completion(&messages, &[], None, None, Some(effective), Some(&extra))
+            .await;
+        let requests = server.received_requests().await.unwrap();
+        let body: Value = requests.last().unwrap().body_json().unwrap();
+        let reasoning = body["messages"][0].get("reasoning_content");
+        assert_eq!(
+            reasoning.and_then(Value::as_str),
+            expects_padding.then_some(" "),
+            "{effective} -> {override_model}: {body}"
+        );
+        server.reset().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&server)
+            .await;
+    }
+}

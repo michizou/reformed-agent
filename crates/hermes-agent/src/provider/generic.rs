@@ -380,7 +380,7 @@ impl GenericProvider {
         let mut out = Vec::with_capacity(messages.len());
         let keep_empty_reasoning =
             provider_profiles::echoes_empty_reasoning(profile, effective_model);
-        let needs_reasoning = effective_model
+        let needs_reasoning = wire_model
             .rsplit('/')
             .next()
             .is_some_and(provider_profiles::is_deepseek_thinking_model);

@@ -245,9 +245,10 @@ pub fn is_provider_prefix<S: AsRef<str>>(
     if explicit_provider.is_some_and(|explicit| trimmed.eq_ignore_ascii_case(explicit.trim())) {
         return true;
     }
+    let canonical = canonical_provider_id(trimmed);
     configured_providers
         .iter()
-        .any(|candidate| trimmed.eq_ignore_ascii_case(candidate.as_ref().trim()))
+        .any(|candidate| canonical_provider_id(candidate.as_ref()) == canonical)
 }
 
 /// Split `spec` into `(provider, model)` only when the substring before the
@@ -773,6 +774,24 @@ mod tests {
             Some("other-gw")
         ));
         assert!(!super::is_provider_prefix("unknown-gw", none, Some("  ")));
+        assert!(super::is_provider_prefix(
+            "minimax-global",
+            &["minimax-oauth"],
+            None
+        ));
+        assert!(!super::is_provider_prefix(
+            "minimax-global",
+            &["minimax"],
+            None
+        ));
+        assert_eq!(
+            super::split_qualified_provider_model(
+                "minimax-global:MiniMax-M3",
+                &["minimax-oauth"],
+                None
+            ),
+            Some(("minimax-global", "MiniMax-M3"))
+        );
 
         for model in [
             "bf16/auto:fast",
