@@ -78,9 +78,9 @@ for report in "$tmp/windows/coverage-rust-windows.lcov" "$tmp/macos/coverage-rus
     printf 'SF:src/file.rs\r\nDA:1,1\r\nend_of_record\r\n' > "$report"
 done
 jq -n '{
-    workflow_runs: [{id: 123, status: "completed", conclusion: "success", event: "pull_request",
+    workflow_runs: [{id: 123, path: ".github/workflows/ci-ready.yml", status: "completed", conclusion: "success", event: "pull_request",
         head_sha: env.HEAD_SHA, head_repository: {full_name: env.GITHUB_REPOSITORY}, run_attempt: 1,
-        pull_requests: [{number: 42, base: {sha: env.BASE_SHA}}]}]
+        pull_requests: [{number: 42, base: {sha: env.BASE_SHA}, head: {sha: env.HEAD_SHA}}]}]
 }' > "$tmp/good-runs"
 jq -n '{
     total_count: 8, jobs: (["windows-test","macos-test", "macos-build (macos-latest, aarch64-apple-darwin)",
@@ -92,7 +92,7 @@ jq -n '{
 cp "$tmp/good-jobs" "$tmp/jobs"
 printf 'invalid response\n' > "$tmp/runs"
 check false '' unavailable 2>/dev/null
-for edit in '.head_sha="other"' '.head_repository.full_name="fork/project"' '.event="push"' \
+for edit in '.path="other"' '.pull_requests[0].head.sha="other"' 'del(.pull_requests)' '.head_sha="other"' '.head_repository.full_name="fork/project"' '.event="push"' \
     '.pull_requests[0].base.sha="old"' '.pull_requests[0].number=43' '.status="in_progress"' \
     '.conclusion="failure"' '.run_attempt=2' '.id="invalid"'; do
     jq ".workflow_runs[0] |= ($edit)" "$tmp/good-runs" > "$tmp/runs"
@@ -154,13 +154,17 @@ awk '
     done
 )
 export WORKFLOW=ci-arm64
+jq '.workflow_runs[0].path=".github/workflows/ci-arm64.yml"' "$tmp/good-runs" > "$tmp/runs"
 export ARM="Tests-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$TREE"
 check true "early=${ARM#Tests}" arm-draft
 check false '' arm-no-job
-jq -n '{jobs: [{name: "test-linux-arm64", conclusion: "success",
+jq -n '{total_count: 1, jobs: [{name: "test-linux-arm64", conclusion: "success",
        steps: [{name: env.ARM, conclusion: "success"}]}]}' > "$tmp/arm"
 cp "$tmp/arm" "$tmp/jobs"
 check false 'run=123' arm-matched
+jq '.total_count=2' "$tmp/arm" > "$tmp/jobs"
+check false '' arm-truncated
+cp "$tmp/arm" "$tmp/jobs"
 TREE=$BASE_SHA check false '' arm-tree
 for edit in '.name="other"' '.conclusion="cancelled"' '.steps[0].name="Tests"' '.steps[0].conclusion="skipped"'; do
     jq ".jobs[0] |= ($edit)" "$tmp/arm" > "$tmp/jobs"

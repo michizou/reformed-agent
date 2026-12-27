@@ -23,7 +23,8 @@ gh() {
 export -f git gh
 select_run() {
     : > "$GITHUB_OUTPUT"
-    IS_DRAFT=$1 bash scripts/ci-mutants-draft.sh "$blob" "$installer"
+    IS_DRAFT=$1 bash scripts/ci-mutants-draft.sh "$blob" "$installer" 2>"$tmp/errors"
+    if [[ -s $tmp/errors ]]; then cat "$tmp/errors" >&2; exit 1; fi
     cat "$GITHUB_OUTPUT"
 }
 key="$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$blob-$installer-$EMPTY-$DESKTOP"
@@ -42,7 +43,11 @@ JOBS=$(jq -cn --arg stamp "Verified draft $key 2" '
         job("shard (1)";["Mutate the changed lines"])]}')
 export RUNS JOBS
 [[ $(select_run false) == "$want" ]]
-miss() { [[ -z $(select_run false) ]] || { echo "unexpected reuse: $1" >&2; exit 1; }; }
+miss() {
+    local actual
+    actual=$(select_run false)
+    [[ -z $actual ]] || { echo "unexpected reuse: $1" >&2; exit 1; }
+}
 TIP="$blob" miss checkout
 EVENT_BASE="$installer" miss stale
 PR_NUMBER=43 miss number
@@ -55,7 +60,7 @@ JOBS='{}' miss no-jobs
 for edit in '.event="workflow_dispatch"' '.run_attempt=2' '.path="other"' '.head_sha="other"' \
     '.head_repository.full_name="fork"' '.pull_requests[0].base.sha="old"' \
     '.pull_requests[0].head.sha="old"' '.pull_requests[0].number=41' '.conclusion="cancelled"' \
-    '.status="queued"' '.id="fake"'; do
+    '.status="queued"' '.id="fake"' 'del(.pull_requests)'; do
     RUNS=$(jq -c ".workflow_runs[0] |= ($edit)" <<< "$RUNS") miss "$edit"
 done
 for edit in '.total_count=6' '.jobs[0].conclusion="skipped"' '.jobs[1].steps[1].conclusion="skipped"' \

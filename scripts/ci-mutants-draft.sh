@@ -16,11 +16,11 @@ fi
 api="repos/$GITHUB_REPOSITORY/actions"
 runs=$(gh api "$api/workflows/mutants.yml/runs?event=pull_request&head_sha=$HEAD_SHA&status=success&per_page=10") || exit 0
 run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --argjson pr "$PR_NUMBER" '
-    first(.workflow_runs[] |
+    first(.workflow_runs[]? |
         select(.event == "pull_request" and .path == ".github/workflows/mutants.yml" and
             .status == "completed" and .conclusion == "success" and .run_attempt == 1 and
             .head_repository.full_name == $repo and .head_sha == $head and
-            any(.pull_requests[]; .number == $pr and .base.sha == $base and .head.sha == $head)) | .id)
+            any(.pull_requests[]?; .number == $pr and .base.sha == $base and .head.sha == $head)) | .id)
 ' <<< "$runs") || exit 0
 [[ $run =~ ^[1-9][0-9]*$ ]] || exit 0
 jobs=$(gh api "$api/runs/$run/jobs?per_page=100") || exit 0
@@ -28,7 +28,7 @@ jq -e --arg key "Verified draft $key " --argjson empty "$EMPTY" --argjson deskto
     def passed($job; $step):
         any(.jobs[]; .name == $job and .conclusion == "success" and
             any(.steps[]; .name == $step and .conclusion == "success"));
-    [.jobs[] | select(.name == "mutants" and .conclusion == "success") |
+    [.jobs[]? | select(.name == "mutants" and .conclusion == "success") |
         .steps[] | select(.conclusion == "success" and (.name | startswith($key))) |
         .name | ltrimstr($key)] as $proof |
     select(.total_count == (.jobs | length) and ($proof | length) == 1) |
