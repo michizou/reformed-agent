@@ -99,7 +99,9 @@ async fn deepseek_reasoning_padding_uses_wire_model_override() {
         .await;
     let provider =
         GenericProvider::new(server.uri(), "k", "built-model").with_provider_profile("deepseek");
-    let messages = [Message::assistant("prior reply")];
+    let mut empty = Message::assistant("empty reasoning");
+    empty.reasoning_content = Some(String::new());
+    let messages = [Message::assistant("prior reply"), empty];
     for (effective, override_model, expects_padding) in [
         ("deepseek-v3.2", "deepseek-flash", true),
         ("deepseek-flash", "deepseek-v3.2", false),
@@ -110,12 +112,20 @@ async fn deepseek_reasoning_padding_uses_wire_model_override() {
             .await;
         let requests = server.received_requests().await.unwrap();
         let body: Value = requests.last().unwrap().body_json().unwrap();
-        let reasoning = body["messages"][0].get("reasoning_content");
+        assert_eq!(body["model"], override_model);
         assert_eq!(
-            reasoning.and_then(Value::as_str),
-            expects_padding.then_some(" "),
-            "{effective} -> {override_model}: {body}"
+            body.get("thinking"),
+            expects_padding.then_some(&serde_json::json!({ "type": "enabled" }))
         );
+        let sent = body["messages"].as_array().unwrap();
+        assert_eq!(sent.len(), messages.len());
+        for message in sent {
+            assert_eq!(
+                message.get("reasoning_content").and_then(Value::as_str),
+                expects_padding.then_some(" "),
+                "{effective} -> {override_model}: {body}"
+            );
+        }
         server.reset().await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(400))

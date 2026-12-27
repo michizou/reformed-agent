@@ -242,13 +242,11 @@ pub fn is_provider_prefix<S: AsRef<str>>(
     if is_known_provider(trimmed) {
         return true;
     }
-    if explicit_provider.is_some_and(|explicit| trimmed.eq_ignore_ascii_case(explicit.trim())) {
-        return true;
-    }
     let canonical = canonical_provider_id(trimmed);
-    configured_providers
-        .iter()
-        .any(|candidate| canonical_provider_id(candidate.as_ref()) == canonical)
+    explicit_provider.is_some_and(|explicit| canonical_provider_id(explicit) == canonical)
+        || configured_providers
+            .iter()
+            .any(|candidate| canonical_provider_id(candidate.as_ref()) == canonical)
 }
 
 /// Split `spec` into `(provider, model)` only when the substring before the
@@ -792,6 +790,19 @@ mod tests {
             ),
             Some(("minimax-global", "MiniMax-M3"))
         );
+        assert_eq!(
+            super::split_qualified_provider_model(
+                "minimax-global:MiniMax-M3",
+                none,
+                Some("minimax-oauth")
+            ),
+            Some(("minimax-global", "MiniMax-M3"))
+        );
+        assert!(!super::is_provider_prefix(
+            "minimax-global",
+            none,
+            Some("minimax")
+        ));
 
         for model in [
             "bf16/auto:fast",
