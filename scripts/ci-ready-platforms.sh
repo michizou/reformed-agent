@@ -8,13 +8,22 @@ set -euo pipefail
    $(git rev-parse --verify HEAD^2) == "$HEAD_SHA" ]] || exit 0
 tree=$(git rev-parse --verify 'HEAD^{tree}') || exit 0
 [[ $tree =~ ^[0-9a-f]{40}$ ]] || exit 0
-# A failed classifier can request more targets than the draft built.
-[[ ${BUILD_MODE:-} =~ ^(true|false)-(true|false)$ ]] || exit 0
-suffix="-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$tree-$BUILD_MODE"
+suffix="-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$tree"
+workflow=${1:-ci-ready}
+case "$workflow" in
+    ci-ready)
+        # A failed classifier can request more targets than the draft built.
+        [[ ${BUILD_MODE:-} =~ ^(true|false)-(true|false)$ ]] || exit 0
+        suffix+="-$BUILD_MODE"
+        ;;
+    ci-arm64) ;;
+    *) exit 1 ;;
+esac
 if [[ $IS_DRAFT == true ]]; then
     echo "early=$suffix" >> "$GITHUB_OUTPUT"
     # Let Sonar measure changed Rust on the same tree. Otherwise cover
     # the merge now. Reader changes add extra records to the Sonar report.
+    if [[ $workflow == ci-arm64 ]]; then exit 0; fi
     if ! git diff --quiet HEAD^2 HEAD ||
         ! git diff --quiet HEAD^1 HEAD -- '.github/sonar/*.rs' ||
         git diff --quiet HEAD^1 HEAD -- 'crates/*.rs' scripts/ci-linux-coverage.sh; then
@@ -25,7 +34,7 @@ fi
 
 # Look up this workflow, never an artifact by itself. A rerun can mix attempts.
 api="repos/$GITHUB_REPOSITORY/actions"
-runs=$(gh api "$api/workflows/ci-ready.yml/runs?event=pull_request&status=success&head_sha=$HEAD_SHA&per_page=10") || exit 0
+runs=$(gh api "$api/workflows/$workflow.yml/runs?event=pull_request&status=success&head_sha=$HEAD_SHA&per_page=10") || exit 0
 run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --argjson pr "$PR_NUMBER" '
     first(.workflow_runs[] |
         select(.event == "pull_request" and .conclusion == "success" and .status == "completed" and
@@ -33,6 +42,16 @@ run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --arg base "
             any(.pull_requests[]; .number == $pr and .base.sha == $base)) | .id)' <<< "$runs") || exit 0
 [[ $run =~ ^[1-9][0-9]*$ ]] || exit 0
 jobs=$(gh api "$api/runs/$run/jobs?per_page=100") || exit 0
+if [[ $workflow == ci-arm64 ]]; then
+    # The job can succeed without running tests. Match the test step itself.
+    jq -e --arg step "Tests$suffix" '
+        any(.jobs[]; .name == "test-linux-arm64" and .conclusion == "success" and
+            any(.steps[]; .name == $step and .conclusion == "success"))
+    ' <<< "$jobs" > /dev/null || exit 0
+    echo "Verified Arm test run $run for PR #$PR_NUMBER at $HEAD_SHA on $BASE_SHA." >> "$GITHUB_STEP_SUMMARY"
+    echo "run=$run" >> "$GITHUB_OUTPUT"
+    exit 0
+fi
 jq -e '
     .total_count == (.jobs | length) and
     ((["windows-test", "macos-test",

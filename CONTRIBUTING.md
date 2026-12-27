@@ -65,7 +65,7 @@ If your change touches parity governance artifacts, regenerate and commit the af
 
 ## Parallel platform checks on a final draft
 
-Add `<!-- ci:parallel -->` to the pull request description before opening a draft or pushing its final commit. For Rust changes in this repository, Windows and macOS tests, gateway tests and the 6 target builds can then run alongside Linux. Editing the description alone does not start a run. Forks and unmarked drafts keep the usual schedule.
+Add `<!-- ci:parallel -->` to the pull request description before opening a draft or pushing its final commit. For Rust changes in this repository, Arm Linux, Windows and macOS tests, gateway tests and the 6 target builds can then run alongside x86 Linux. Editing the description alone does not start a run. Forks and unmarked drafts keep the usual schedule.
 
 Keep the marker in place and wait for the platform jobs to pass before marking the pull request ready. CI checks the pull request number, base, head, merge tree, completed jobs and coverage files. It runs the checks again if the evidence is missing or has changed. Codecov uploads run on Ready.
 

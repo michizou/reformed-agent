@@ -28,7 +28,8 @@ git() {
 
 gh() {
     case "$1 $2" in
-        'api repos/example/project/actions/workflows/ci-ready.yml/runs?'*)
+        'api repos/example/project/actions/workflows/'*'.yml/runs?'*)
+            [[ $2 == "repos/example/project/actions/workflows/${WORKFLOW:-ci-ready}.yml/runs?"* ]] || return 1
             cat "$FIXTURE/runs" ;;
         'api repos/example/project/actions/runs/123/jobs?per_page=100')
             cat "$FIXTURE/jobs" ;;
@@ -58,7 +59,7 @@ check() {
     : > "$GITHUB_OUTPUT"
     RUNNER_TEMP=$(mktemp -d "$tmp/runner.XXXXXX")
     export RUNNER_TEMP
-    IS_DRAFT=$1 bash scripts/ci-ready-platforms.sh
+    IS_DRAFT=$1 bash scripts/ci-ready-platforms.sh "${WORKFLOW:-ci-ready}"
     if [[ $(cat "$GITHUB_OUTPUT") != "$2" ]]; then
         echo "Unexpected platform decision for $3" >&2
         cat "$GITHUB_OUTPUT" >&2
@@ -152,4 +153,17 @@ awk '
         [[ ! -s $GITHUB_OUTPUT && ! -e coverage-rust.lcov ]]
     done
 )
+export WORKFLOW=ci-arm64
+export ARM="Tests-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$TREE"
+check true "early=${ARM#Tests}" arm-draft
+check false '' arm-no-job
+jq -n '{jobs: [{name: "test-linux-arm64", conclusion: "success",
+       steps: [{name: env.ARM, conclusion: "success"}]}]}' > "$tmp/arm"
+cp "$tmp/arm" "$tmp/jobs"
+check false 'run=123' arm-matched
+TREE=$BASE_SHA check false '' arm-tree
+for edit in '.name="other"' '.conclusion="cancelled"' '.steps[0].name="Tests"' '.steps[0].conclusion="skipped"'; do
+    jq ".jobs[0] |= ($edit)" "$tmp/arm" > "$tmp/jobs"
+    check false '' "$edit"
+done
 echo 'Platform reuse checks passed'
