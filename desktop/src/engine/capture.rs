@@ -95,6 +95,9 @@ async fn collect(
             if !status.success() {
                 let rest = reader.read_to_end(&mut output);
                 let _ = tokio::time::timeout(DRAIN, rest).await;
+                if output.len() as u64 > limit {
+                    output.clear();
+                }
                 return Ok(Reply::Refused(output));
             }
             if eof {
