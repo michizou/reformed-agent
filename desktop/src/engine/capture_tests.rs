@@ -44,8 +44,7 @@ fn output_is_kept_up_to_the_limit_and_refused_past_it() {
     );
 }
 
-#[test]
-fn a_failed_probe_drains_its_pipe_only_up_to_the_limit() {
+fn failed_probe(limit: u64, deadline: Duration, stop: bool) -> Reply {
     let dir = TempDir::new().expect("tempdir");
     let config = fake_engine_config(
         dir.path(),
@@ -55,20 +54,47 @@ fn a_failed_probe_drains_its_pipe_only_up_to_the_limit() {
         &[],
         Arc::new(Mutex::new(Vec::new())),
     );
-    let (_send, inbox) = channel();
+    let (send, inbox) = channel();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("runtime");
+    let (reader, writer) = runtime.block_on(pipe()).expect("probe pipe");
+    let mut command = launch::command(&config, &["gateway", "ensure", "--json"]);
+    let mut child = command.stdout(writer).spawn().expect("probe");
+    assert!(!child.wait().expect("exit status").success());
+    // The command holds the write end open, just as a descendant can after the probe exits.
+    let reply = runtime.block_on(async {
+        let read = collect(&mut child, reader, &inbox, limit, deadline);
+        // Poll the reader first so the stop arrives during the drain.
+        let (reply, ()) = tokio::join!(biased; read, async {
+            if stop {
+                send.send(Event::Stop).expect("stop");
+            }
+        });
+        reply.expect("reply")
+    });
+    drop(command);
+    reply
+}
+
+#[test]
+fn a_failed_probe_still_observes_its_deadline() {
+    assert!(matches!(
+        failed_probe(256, Duration::from_millis(40), false),
+        Reply::Timeout
+    ));
+}
+
+#[test]
+fn a_failed_probe_still_observes_a_stop() {
+    assert!(matches!(failed_probe(256, CHILD_WAIT, true), Reply::Stop));
+}
+
+#[test]
+fn a_failed_probe_drains_its_pipe_only_up_to_the_limit() {
     let read = |limit| {
-        let (reader, writer) = runtime.block_on(pipe()).expect("probe pipe");
-        let mut command = launch::command(&config, &["gateway", "ensure", "--json"]);
-        let mut child = command.stdout(writer).spawn().expect("probe");
-        assert!(!child.wait().expect("exit status").success());
-        // The command holds the write end open, just as a descendant can after the probe exits.
-        let reply = runtime.block_on(collect(&mut child, reader, &inbox, limit, CHILD_WAIT));
-        drop(command);
-        let Reply::Refused(bytes) = reply.expect("reply") else {
+        let Reply::Refused(bytes) = failed_probe(limit, CHILD_WAIT, false) else {
             panic!("a failed probe must return its refusal");
         };
         bytes

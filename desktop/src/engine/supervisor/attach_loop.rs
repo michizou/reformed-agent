@@ -57,7 +57,15 @@ impl Supervisor {
         on_change: Arc<dyn Fn(&EngineState) + Send + Sync>,
     ) -> Self {
         Self::spawn(on_change, move |inbox, _, shared| {
-            attach_loop(home.as_deref(), &resolve, &*clock, inbox, shared, None);
+            attach_loop(
+                home.as_deref(),
+                &resolve,
+                &*clock,
+                inbox,
+                shared,
+                None,
+                None,
+            );
         })
     }
 
@@ -79,25 +87,37 @@ impl Supervisor {
             if matches!(inbox.try_recv(), Ok(Event::Stop)) {
                 return;
             }
-            let first = match initial {
-                Ok(first) => Some(first),
-                Err(ensure::Failure::Stop) => return,
-                // A private gateway must not take the lock before the one that is starting does.
-                Err(ensure::Failure::Starting) => None,
-                // Even a failed ensure can leave a gateway starting with the profile claimed.
-                Err(ensure::Failure::Fallback(_))
-                    if has_profile(&resolve_config_home(&config.home)) =>
-                {
-                    None
-                }
-                Err(ensure::Failure::Fallback(reason)) => {
+            let home = Some(config.home.as_path());
+            let start_private = |reason: &str| {
+                if !matches!(inbox.try_recv(), Ok(Event::Stop)) {
                     fallback(reason);
                     super::supervise(&config, &*clock, inbox, events, shared);
-                    return;
                 }
             };
-            let home = Some(config.home.as_path());
-            attach_loop(home, &resolve, &*clock, inbox, shared, first);
+            let reason = match initial {
+                Ok(first) => {
+                    attach_loop(home, &resolve, &*clock, inbox, shared, Some(first), None);
+                    return;
+                }
+                Err(ensure::Failure::Stop) => return,
+                Err(ensure::Failure::Starting) => None,
+                Err(ensure::Failure::Fallback(reason)) => Some(reason),
+            };
+            let profile = resolve_config_home(&config.home);
+            let claimed = has_profile(&profile);
+            if let Some(reason) = reason
+                && !claimed
+            {
+                start_private(reason);
+                return;
+            }
+            let reason = reason.unwrap_or("The shared gateway did not finish starting.");
+            let startup = Startup {
+                profile,
+                claimed,
+                fallback: Box::new(|| start_private(reason)),
+            };
+            attach_loop(home, &resolve, &*clock, inbox, shared, None, Some(startup));
         })
     }
 }
@@ -145,7 +165,7 @@ impl Supervisor {
                 joined();
             }
             let home = Some(config.home.as_path());
-            attach_loop(home, &resolve, &*clock, inbox, shared, Some(first));
+            attach_loop(home, &resolve, &*clock, inbox, shared, Some(first), None);
         })
     }
 }
@@ -180,6 +200,13 @@ fn way_out(home: Option<&Path>) -> &'static str {
     }
 }
 
+/// Only a background start may switch to a private gateway before the first attachment.
+struct Startup<'a> {
+    profile: PathBuf,
+    claimed: bool,
+    fallback: Box<dyn FnOnce() + 'a>,
+}
+
 fn attach_loop(
     home: Option<&Path>,
     resolve: &Resolve,
@@ -187,11 +214,15 @@ fn attach_loop(
     inbox: &Receiver<Event>,
     shared: &Shared,
     mut first: Option<Result<Peer, String>>,
+    mut startup: Option<Startup<'_>>,
 ) {
     let mut policy = Policy::default();
     for run in 1_u64.. {
         shared.set(EngineState::Starting);
         let peer = first.take().unwrap_or_else(|| resolve());
+        if peer.is_ok() {
+            startup = None;
+        }
         let (reason, uptime) = match attempt(peer, run, inbox, shared, clock) {
             Attempt::Stop(reason) => {
                 shared.set(stopped(&reason));
@@ -203,7 +234,19 @@ fn attach_loop(
             }
             Attempt::Retry(reason, uptime) => (reason, uptime),
         };
-        match policy.after_exit(uptime) {
+        let decision = policy.after_exit(uptime);
+        if let Some(mut start) = startup {
+            // A gateway can report starting before it takes the profile. Give it the normal
+            // retries, but stop waiting as soon as a claim we have seen goes away.
+            if has_profile(&start.profile) {
+                start.claimed = true;
+            } else if start.claimed || matches!(decision, Decision::GiveUp { .. }) {
+                (start.fallback)();
+                return;
+            }
+            startup = Some(start);
+        }
+        match decision {
             Decision::GiveUp { failures } => {
                 shared.set(stopped(&format!(
                     "Could not connect to the shared gateway after {failures} attempts. Last problem: {reason}. {}",

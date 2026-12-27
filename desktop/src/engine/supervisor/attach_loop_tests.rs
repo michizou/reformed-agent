@@ -30,17 +30,17 @@ mod waiting;
 
 /// Closes the app whilst it looks for the gateway that serves its profile, as with Keep running or
 /// (`join`) without it. Returns whether the app then started its own gateway or joined that one.
-fn closed_during_discovery(join: bool) -> bool {
+fn closed_during_discovery(join: bool, mode: &str) -> bool {
     let profile = tempfile::tempdir().expect("profile");
     let config = crate::engine::launch_tests::fake_engine_config(
         profile.path(),
-        "ready",
+        mode,
         1234,
         env!("CARGO_PKG_VERSION"),
         &[],
         Arc::new(Mutex::new(Vec::new())),
     );
-    let _lock = join.then(|| hold_lock(profile.path()));
+    let lock = (join || mode == "starting").then(|| hold_lock(profile.path()));
     let (entered, resolving) = channel();
     let (release, hold) = channel();
     let hold = Mutex::new(hold);
@@ -68,6 +68,7 @@ fn closed_during_discovery(join: bool) -> bool {
     };
     resolving.recv_timeout(CHILD_WAIT).expect("resolving");
     supervisor.events.send(Event::Stop).expect("stop");
+    drop(lock);
     release.send(()).expect("release");
     supervisor.stop();
     observed.try_recv().is_ok()
@@ -75,9 +76,9 @@ fn closed_during_discovery(join: bool) -> bool {
 
 #[test]
 fn closing_during_discovery_neither_launches_a_private_engine_nor_joins_another() {
-    for join in [false, true] {
-        assert!(!closed_during_discovery(join), "join: {join}");
-    }
+    assert!(!closed_during_discovery(true, "ready"));
+    assert!(!closed_during_discovery(false, "ready"));
+    assert!(!closed_during_discovery(false, "starting"));
 }
 
 fn ticket(n: usize) -> GatewayToken {
@@ -279,24 +280,22 @@ fn a_failed_ensure_cannot_take_the_lock_from_a_gateway_that_claimed_the_profile(
     assert_waits_for_gateway("refused", true);
 }
 
-fn assert_waits_for_gateway(mode: &str, claimed: bool) {
-    let home = tempfile::tempdir().expect("profile");
-    let _claim = claimed.then(|| waiting::claim(home.path()));
+fn background_start(
+    home: &Path,
+    mode: &str,
+    resolve: Resolve,
+) -> (Supervisor, Receiver<EngineState>, Receiver<()>) {
     let config = crate::engine::launch_tests::fake_engine_config(
-        home.path(),
+        home,
         mode,
         1234,
         env!("CARGO_PKG_VERSION"),
         &[],
         Arc::new(Mutex::new(Vec::new())),
     );
-    let (resolve, calls) = counted(|n| match n {
-        1 | 2 => Err("no answer yet".to_owned()),
-        _ => Ok((loopback(), ticket(n))),
-    });
     let (tx, rx) = channel();
     let (moved, observed) = channel();
-    let _supervisor = Supervisor::background(
+    let supervisor = Supervisor::background(
         config,
         resolve,
         Arc::new(FastClock::default()),
@@ -305,12 +304,79 @@ fn assert_waits_for_gateway(mode: &str, claimed: bool) {
         }),
         Box::new(move |_: &str| moved.send(()).expect("fallback")),
     );
+    (supervisor, rx, observed)
+}
+
+fn assert_waits_for_gateway(mode: &str, claimed: bool) {
+    let home = tempfile::tempdir().expect("profile");
+    let _claim = claimed.then(|| waiting::claim(home.path()));
+    let (resolve, calls) = counted(|n| match n {
+        1 | 2 => Err("no answer yet".to_owned()),
+        _ => Ok((loopback(), ticket(n))),
+    });
+    let (_supervisor, rx, observed) = background_start(home.path(), mode, resolve);
     let found = std::iter::repeat_with(|| next(&rx))
         .find_map(|state| state.dial_target())
         .expect("a gateway to dial");
     assert_eq!(found, (loopback(), ticket(3), 3));
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(observed.try_recv().is_err(), "fell back to a private one");
+}
+
+#[test]
+fn a_background_start_falls_back_when_the_shared_gateway_disappears() {
+    for (mode, held, attempts) in [
+        ("starting", true, 2),
+        ("refused", true, 2),
+        ("starting", false, 7),
+    ] {
+        let home = tempfile::tempdir().expect("profile");
+        let claim = Mutex::new(held.then(|| waiting::claim(home.path())));
+        let (resolve, calls) = counted(move |n| {
+            if n == 2 {
+                drop(claim.lock().expect("claim").take());
+            }
+            Err("no answer".to_owned())
+        });
+        let (_supervisor, rx, observed) = background_start(home.path(), mode, resolve);
+        let state = std::iter::repeat_with(|| next(&rx))
+            .find(|s| s.dial_target().is_some() || matches!(s, EngineState::Stopped { .. }))
+            .expect("startup result");
+        assert_eq!(
+            state.dial_target().map(|(a, ..)| a.port()),
+            Some(1234),
+            "{mode}"
+        );
+        observed.try_recv().expect("switched to a private gateway");
+        assert_eq!(calls.load(Ordering::SeqCst), attempts);
+    }
+}
+
+#[test]
+fn a_background_start_never_takes_a_claimed_profile() {
+    let home = tempfile::tempdir().expect("profile");
+    let _claim = waiting::claim(home.path());
+    let (resolve, _) = counted(|_| Err("no answer".to_owned()));
+    let (_supervisor, rx, observed) = background_start(home.path(), "starting", resolve);
+    assert!(stopped_reason(&rx).contains("Stop that gateway"));
+    assert!(observed.try_recv().is_err());
+}
+
+#[test]
+fn losing_an_attached_gateway_does_not_launch_a_private_one() {
+    let home = tempfile::tempdir().expect("profile");
+    let (resolve, _) = counted(|n| match n {
+        1 => Ok((loopback(), ticket(n))),
+        _ => Err("no answer".to_owned()),
+    });
+    let (supervisor, rx, observed) = background_start(home.path(), "starting", resolve);
+    let (addr, _, run) = std::iter::repeat_with(|| next(&rx))
+        .find_map(|s| s.dial_target())
+        .expect("shared gateway");
+    assert_eq!(addr, loopback());
+    supervisor.events.send(Event::Lost(run)).expect("lost");
+    assert!(stopped_reason(&rx).contains("Could not connect"));
+    assert!(observed.try_recv().is_err());
 }
 
 #[test]
