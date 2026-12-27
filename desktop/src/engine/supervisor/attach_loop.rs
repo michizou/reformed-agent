@@ -140,7 +140,16 @@ impl Supervisor {
             let home = resolve_config_home(&config.home);
             let held = || check_admissions_lock(&home).is_err();
             let mut policy = Policy::default();
-            while !held() && claimed(&home) && find(&resolve).is_none() {
+            let mut refusal = None;
+            while !held() && claimed(&home) {
+                match resolve() {
+                    Ok(_) => break,
+                    Err(reason) if reason.starts_with(PERMANENT) => {
+                        refusal = Some(Err(reason));
+                        break;
+                    }
+                    Err(_) => {}
+                }
                 let Decision::Retry(delay) = policy.after_exit(Duration::ZERO) else {
                     shared.set(stopped(&format!(
                         "The shared gateway did not finish starting. {}",
@@ -152,15 +161,15 @@ impl Supervisor {
                     return;
                 }
             }
-            let running = if held() { find(&resolve) } else { None };
-            let Some(first) = running else {
-                super::supervise(&config, &*clock, inbox, events, shared);
-                return;
-            };
+            let running = refusal.or_else(|| if held() { find(&resolve) } else { None });
             // Stop can arrive whilst the running gateway is being verified.
             if matches!(inbox.try_recv(), Ok(Event::Stop)) {
                 return;
             }
+            let Some(first) = running else {
+                super::supervise(&config, &*clock, inbox, events, shared);
+                return;
+            };
             if first.is_ok() {
                 joined();
             }

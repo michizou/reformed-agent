@@ -204,6 +204,21 @@ fn a_ready_gateway_without_the_lock_does_not_hold_up_a_private_one() {
 }
 
 #[test]
+fn a_claimed_gateway_that_refuses_permanently_is_not_still_starting() {
+    let home = tempfile::tempdir().expect("profile");
+    let _claimed = claim(home.path());
+    let (resolve, calls) = counted(|_| Err("permanent: another profile".to_owned()));
+    let clock = Arc::new(FastClock::default());
+    let opened = Opened::new(home.path(), resolve, clock.clone());
+    let reason = super::stopped_reason(&opened.states);
+    assert!(reason.starts_with("another profile. "), "{reason}");
+    assert!(reason.contains("Stop that gateway"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(clock.waits.lock().expect("waits").is_empty());
+    assert!(opened.joined.try_recv().is_err());
+}
+
+#[test]
 fn a_shared_gateway_that_never_finishes_its_start_is_named() {
     let home = tempfile::tempdir().expect("profile");
     let _claimed = claim(home.path());
