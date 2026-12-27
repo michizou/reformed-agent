@@ -34,7 +34,8 @@ RUNS=$(jq -cn '{workflow_runs:[{id:99,event:"pull_request",path:".github/workflo
     status:"completed",conclusion:"success",run_attempt:1,head_repository:{full_name:env.GITHUB_REPOSITORY},
     head_sha:env.HEAD_SHA,pull_requests:[{number:42,base:{sha:env.BASE_SHA},head:{sha:env.HEAD_SHA}}]}]}')
 JOBS=$(jq -cn --arg stamp "Verified draft $key 2" '
-    def job($name; $steps): {name:$name,conclusion:"success",steps:[$steps[]|{name:.,conclusion:"success"}]};
+    def job($name; $steps): {name:$name,conclusion:"success",run_id:99,run_attempt:1,head_sha:env.HEAD_SHA,
+        steps:[$steps[]|{name:.,conclusion:"success"}]};
     {total_count:5, jobs:[
         job("diff";["Count the mutants and plan the shards"]),
         job("mutants";["Check the shards",$stamp]),
@@ -64,6 +65,7 @@ for edit in '.event="workflow_dispatch"' '.run_attempt=2' '.path="other"' '.head
     RUNS=$(jq -c ".workflow_runs[0] |= ($edit)" <<< "$RUNS") miss "$edit"
 done
 for edit in '.total_count=6' '.jobs[0].conclusion="skipped"' '.jobs[1].steps[1].conclusion="skipped"' \
+    '.jobs[0].run_attempt=2' '.jobs[1].head_sha="other"' '.jobs[2].run_id=100' \
     '.jobs[1].steps[1].name="other"' '.jobs[1].steps[1].name+="1"' '.jobs[1].steps+=.jobs[1].steps' \
     '.jobs[2].steps[0].conclusion="skipped"' '.jobs[3].name="shard (1)"' \
     '.jobs[4].conclusion="failure"' '.jobs[4].steps[0].conclusion="cancelled"'; do

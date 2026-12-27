@@ -82,13 +82,16 @@ jq -n '{
         head_sha: env.HEAD_SHA, head_repository: {full_name: env.GITHUB_REPOSITORY}, run_attempt: 1,
         pull_requests: [{number: 42, base: {sha: env.BASE_SHA}, head: {sha: env.HEAD_SHA}}]}]
 }' > "$tmp/good-runs"
-jq -n '{
-    total_count: 8, jobs: (["windows-test","macos-test", "macos-build (macos-latest, aarch64-apple-darwin)",
-        "macos-build (macos-latest, x86_64-apple-darwin)", "cross-build (x86_64-unknown-linux-gnu)",
-        "cross-build (aarch64-unknown-linux-gnu)", "cross-build (x86_64-unknown-linux-musl)",
-        "cross-build (x86_64-pc-windows-gnu)"] |
-        map({name: ., conclusion: "success"}))
-}' > "$tmp/good-jobs"
+jq -n '
+    def job($name; $steps): {name: $name, conclusion: "success", run_id: 123, run_attempt: 1, head_sha: env.HEAD_SHA,
+        steps: [$steps[] | {name: ., conclusion: "success"}]};
+    {total_count: 8, jobs: [
+        job("windows-test"; ["Native tests with line coverage"]),
+        job("macos-test"; ["Native tests with line coverage", "Reply recovery and media cache tests with line coverage"]),
+        job("macos-build (macos-latest, aarch64-apple-darwin)"; ["Pass the required check without a Mac"]),
+        job("macos-build (macos-latest, x86_64-apple-darwin)"; ["Check hermes"]),
+        (("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-gnu") |
+            job("cross-build (\(.))"; ["Cross build hermes"]))]}' > "$tmp/good-jobs"
 cp "$tmp/good-jobs" "$tmp/jobs"
 printf 'invalid response\n' > "$tmp/runs"
 check false '' unavailable 2>/dev/null
@@ -100,7 +103,10 @@ for edit in '.path="other"' '.pull_requests[0].head.sha="other"' 'del(.pull_requ
 done
 cp "$tmp/good-runs" "$tmp/runs"
 for edit in '.jobs[0].conclusion="skipped"' '.jobs[1].conclusion="cancelled"' \
-    '.jobs[2].conclusion="failure"' '.jobs[4]=.jobs[5]' '.total_count=9'; do
+    '.jobs[2].conclusion="failure"' '.jobs[4]=.jobs[5]' '.total_count=9' \
+    '.jobs[0].run_attempt=2' '.jobs[1].head_sha="other"' '.jobs[2].run_id=100' \
+    '.jobs[0].steps=[]' '.jobs[1].steps[1].conclusion="skipped"' \
+    '.jobs[3].steps[0].conclusion="skipped"' '.jobs[4].steps[0].name="Pass the required check without a build"'; do
     jq "$edit" "$tmp/good-jobs" > "$tmp/jobs"
     check false '' "$edit"
 done
@@ -111,9 +117,17 @@ BUILD_MODE=false-false check false '' targets-changed
 BUILD_MODE=invalid check false '' invalid-plan
 GATEWAY=true check false '' missing-gateways
 MAC_GATEWAY=true check false '' missing-mac-gateway
-jq '.jobs += (["ubuntu-latest","windows-latest","macos-latest"] |
-    map({name: ("desktop-gateway (" + . + ")"), conclusion: "success"})) | .total_count += 3' "$tmp/good-jobs" > "$tmp/jobs"
+jq '.jobs[2].steps[0].name="Build hermes"' "$tmp/good-jobs" > "$tmp/jobs"
+BUILD_MODE=true-true EXPECT="${EXPECT%true-false}true-true" check false 'run=123' release
+jq '(.jobs[4:][] | .steps[0].name)="Pass the required check without a build"' "$tmp/good-jobs" > "$tmp/jobs"
+BUILD_MODE=false-false EXPECT="${EXPECT%true-false}false-false" check false 'run=123' tests-only
+jq '.jobs[0] as $job | .jobs += (["ubuntu-latest","windows-latest","macos-latest"] |
+    map($job + {name: ("desktop-gateway (" + . + ")"), steps: [{name: "Desktop gateway tests", conclusion: "success"}]})) |
+    .total_count += 3' "$tmp/good-jobs" > "$tmp/jobs"
 GATEWAY=true MAC_GATEWAY=true check false 'run=123' all-gateways
+jq '.jobs[-1].steps[0].conclusion="skipped"' "$tmp/jobs" > "$tmp/skip-gateway"
+cp "$tmp/skip-gateway" "$tmp/jobs"
+GATEWAY=true MAC_GATEWAY=true check false '' skipped-gateway
 cp "$tmp/good-jobs" "$tmp/jobs"
 printf 'SF:src/file.rs\n' > "$report"
 check false '' truncated
@@ -123,7 +137,7 @@ rm "$report"
 check false '' missing-reply
 cp "$tmp/macos/coverage-rust-macos.lcov" "$report"
 check false 'run=123' matched
-jq '.jobs += [{name: "coverage", conclusion: "success"}] | .total_count += 1' "$tmp/good-jobs" > "$tmp/jobs"
+jq '.jobs += [(.jobs[0] + {name: "coverage"})] | .total_count += 1' "$tmp/good-jobs" > "$tmp/jobs"
 check false $'run=123\nworkspace_run=123' workspace
 for origin in "$tmp/windows/"*.lcov "$tmp/macos/"*.lcov; do
     cmp "$origin" "$RUNNER_TEMP/draft-platforms/${origin##*/}"
@@ -158,8 +172,8 @@ jq '.workflow_runs[0].path=".github/workflows/ci-arm64.yml"' "$tmp/good-runs" > 
 export ARM="Tests-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$TREE"
 check true "early=${ARM#Tests}" arm-draft
 check false '' arm-no-job
-jq -n '{total_count: 1, jobs: [{name: "test-linux-arm64", conclusion: "success",
-       steps: [{name: env.ARM, conclusion: "success"}]}]}' > "$tmp/arm"
+jq -n '{total_count: 1, jobs: [{name: "test-linux-arm64", conclusion: "success", run_id: 123,
+       run_attempt: 1, head_sha: env.HEAD_SHA, steps: [{name: env.ARM, conclusion: "success"}]}]}' > "$tmp/arm"
 cp "$tmp/arm" "$tmp/jobs"
 check false 'run=123' arm-matched
 jq '.total_count=2' "$tmp/arm" > "$tmp/jobs"

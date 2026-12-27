@@ -42,27 +42,37 @@ run=$(jq -er --arg path ".github/workflows/$workflow.yml" --arg repo "$GITHUB_RE
             any(.pull_requests[]?; .number == $pr and .base.sha == $base and .head.sha == $head)) | .id)' <<< "$runs") || exit 0
 [[ $run =~ ^[1-9][0-9]*$ ]] || exit 0
 jobs=$(gh api "$api/runs/$run/jobs?per_page=100") || exit 0
+# An apparently successful matrix job can have run just the placeholder.
+# Check the steps selected by this plan and reject jobs from a later attempt.
+jq -e --argjson run "$run" --arg workflow "$workflow" --arg arm "Tests$suffix" '
+    .jobs as $jobs |
+    def passed($job; $step):
+        any($jobs[]; .name == $job and .conclusion == "success" and
+            any(.steps[]?; .name == $step and .conclusion == "success"));
+    select(.total_count == ($jobs | length) and
+        all($jobs[]; .run_id == $run and .run_attempt == 1 and .head_sha == env.HEAD_SHA)) |
+    if $workflow == "ci-arm64" then passed("test-linux-arm64"; $arm)
+    else
+        (env.BUILD_MODE | split("-")) as [$cross, $release] |
+        (if $cross == "true" then "Cross build hermes" else "Pass the required check without a build" end) as $build |
+        (if $release == "true" then "Build hermes" else "Pass the required check without a Mac" end) as $arm_mac |
+        passed("windows-test"; "Native tests with line coverage") and
+        passed("macos-test"; "Native tests with line coverage") and
+        passed("macos-test"; "Reply recovery and media cache tests with line coverage") and
+        passed("macos-build (macos-latest, aarch64-apple-darwin)"; $arm_mac) and
+        passed("macos-build (macos-latest, x86_64-apple-darwin)"; "Check hermes") and
+        all("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-gnu";
+            passed("cross-build (\(.))"; $build)) and
+        (env.GATEWAY == "false" or (passed("desktop-gateway (ubuntu-latest)"; "Desktop gateway tests") and
+                                    passed("desktop-gateway (windows-latest)"; "Desktop gateway tests"))) and
+        (env.MAC_GATEWAY == "false" or passed("desktop-gateway (macos-latest)"; "Desktop gateway tests"))
+    end
+' <<< "$jobs" > /dev/null || exit 0
 if [[ $workflow == ci-arm64 ]]; then
-    # The job can succeed without running tests. Match the test step itself.
-    jq -e --arg step "Tests$suffix" '
-        .total_count == (.jobs | length) and
-        any(.jobs[]?; .name == "test-linux-arm64" and .conclusion == "success" and
-            any(.steps[]?; .name == $step and .conclusion == "success"))
-    ' <<< "$jobs" > /dev/null || exit 0
     echo "Verified Arm test run $run for PR #$PR_NUMBER at $HEAD_SHA on $BASE_SHA." >> "$GITHUB_STEP_SUMMARY"
     echo "run=$run" >> "$GITHUB_OUTPUT"
     exit 0
 fi
-jq -e '
-    .total_count == (.jobs | length) and
-    ((["windows-test", "macos-test",
-       "cross-build (x86_64-unknown-linux-gnu)", "cross-build (aarch64-unknown-linux-gnu)",
-       "cross-build (x86_64-unknown-linux-musl)", "cross-build (x86_64-pc-windows-gnu)",
-       "macos-build (macos-latest, aarch64-apple-darwin)", "macos-build (macos-latest, x86_64-apple-darwin)",
-       (if env.GATEWAY == "true" then "desktop-gateway (ubuntu-latest)", "desktop-gateway (windows-latest)" else empty end),
-       (if env.MAC_GATEWAY == "true" then "desktop-gateway (macos-latest)" else empty end)]
-      - [.jobs[]? | select(.conclusion == "success") | .name]) == [])
-' <<< "$jobs" > /dev/null || exit 0
 
 dir="$RUNNER_TEMP/draft-platforms"
 mkdir "$dir" || exit 0

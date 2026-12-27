@@ -24,14 +24,15 @@ run=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --arg base "
 ' <<< "$runs") || exit 0
 [[ $run =~ ^[1-9][0-9]*$ ]] || exit 0
 jobs=$(gh api "$api/runs/$run/jobs?per_page=100") || exit 0
-jq -e --arg key "Verified draft $key " --argjson empty "$EMPTY" --argjson desktop "$DESKTOP" '
+jq -e --argjson run "$run" --arg key "Verified draft $key " --argjson empty "$EMPTY" --argjson desktop "$DESKTOP" '
     def passed($job; $step):
         any(.jobs[]; .name == $job and .conclusion == "success" and
             any(.steps[]; .name == $step and .conclusion == "success"));
     [.jobs[]? | select(.name == "mutants" and .conclusion == "success") |
         .steps[] | select(.conclusion == "success" and (.name | startswith($key))) |
         .name | ltrimstr($key)] as $proof |
-    select(.total_count == (.jobs | length) and ($proof | length) == 1) |
+    select(.total_count == (.jobs | length) and ($proof | length) == 1 and
+        all(.jobs[]; .run_id == $run and .run_attempt == 1 and .head_sha == env.HEAD_SHA)) |
     ($proof[0] | select(test("^(0|[1-9][0-9]?)$")) | tonumber) as $count |
     $count <= 32 and passed("mutants"; "Check the shards") and
     (if $empty then $count == 0 else passed("diff"; "Count the mutants and plan the shards") end) and
