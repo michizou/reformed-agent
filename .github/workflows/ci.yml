@@ -138,6 +138,9 @@ jobs:
           if ! git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml scripts/test-ci-routing.sh; then
             bash scripts/test-ci-routing.sh
           fi
+          if ! git diff --quiet HEAD^1 HEAD -- .github/workflows/ci-ready.yml scripts/{,test-}ci-ready-platforms.sh; then
+            bash scripts/test-ci-ready-platforms.sh
+          fi
 
   test-core:
     needs: [changes]

@@ -4,8 +4,8 @@ on:
   push:
     branches: ["main", "master"]
   pull_request:
-    # Runs coverage, Windows, desktop, cross-platform builds and macOS jobs once a
-    # pull request is ready for review, sparing the shared runner pool on drafts.
+    # Ordinary drafts stay light. A same-repository draft can opt into native
+    # tests and target builds before review. Upload coverage only on Ready.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -21,10 +21,20 @@ jobs:
   # unrelated work and use debug builds on ordinary PRs. Pushes, manual runs
   # and diff failures fail open (all outputs 'true').
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: >-
+      github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+      (github.event.pull_request.head.repo.id == github.event.repository.id &&
+       contains(github.event.pull_request.body, '<!-- ci:parallel -->'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      early: ${{ steps.platform.outputs.early }}
+      workspace: ${{ steps.platform.outputs.workspace }}
+      workspace_run: ${{ steps.reports.outcome == 'success' && steps.platform.outputs.workspace_run || '' }}
+      platform_run: ${{ steps.reports.outcome == 'success' && steps.platform.outputs.run || '' }}
       rust_changed: ${{ steps.classify.outputs.rust_changed }}
       cross_build: ${{ steps.classify.outputs.cross_build }}
       release_sensitive: ${{ steps.classify.outputs.release_sensitive }}
@@ -161,6 +171,41 @@ jobs:
             echo "desktop_ui=$desktop_ui"
             echo "webview=$webview"
           } >> "$GITHUB_OUTPUT"
+      - name: Check for matching draft platform results
+        id: platform
+        continue-on-error: true
+        timeout-minutes: 2
+        if: >-
+          github.event_name == 'pull_request' &&
+          (github.event.pull_request.draft || github.event.action == 'ready_for_review') &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
+          contains(github.event.pull_request.body, '<!-- ci:parallel -->') &&
+          steps.classify.outputs.rust_changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BUILD_MODE: ${{ steps.classify.outputs.cross_build }}-${{ steps.classify.outputs.release_sensitive }}
+          GATEWAY: ${{ steps.classify.outputs.desktop_gateway }}
+          MAC_GATEWAY: ${{ steps.classify.outputs.macos_desktop_gateway }}
+        run: bash scripts/ci-ready-platforms.sh
+      # Publish only the 3 validated LCOV files in this run. The OIDC jobs
+      # never need access to other runs, and any failed copy forces fresh tests.
+      - name: Keep the verified platform reports
+        id: reports
+        if: steps.platform.outcome == 'success' && steps.platform.outputs.run != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-coverage
+          path: |
+            ${{ runner.temp }}/draft-platforms/coverage-rust-windows.lcov
+            ${{ runner.temp }}/draft-platforms/coverage-rust-macos.lcov
+            ${{ runner.temp }}/draft-platforms/coverage-rust-macos-reply.lcov
+          if-no-files-found: error
+          retention-days: 1
 
   # The workspace tests once more under instrumentation, for Codecov, unless
   # Sonar PR coverage has already measured this exact tree or the base moved
@@ -176,7 +221,7 @@ jobs:
     if: >-
       !cancelled() &&
       (github.event_name != 'pull_request' ||
-        (!github.event.pull_request.draft &&
+        ((!github.event.pull_request.draft || needs.changes.outputs.workspace == 'true') &&
           (needs.changes.result != 'success' ||
             needs.changes.outputs.rust_changed != 'false' ||
             needs.changes.outputs.webview == 'true')))
@@ -203,7 +248,7 @@ jobs:
       # never reads, take that report rather than run it again. Reader records
       # (.github/sonar) are not Codecov's, so such a report is measured afresh, as
       # is any failure to find, fetch or check one.
-      - name: Reuse Sonar PR coverage of this exact tree
+      - name: Reuse draft or Sonar PR coverage of this exact tree
         id: reuse
         # Only a run of this same pull request counts: a head SHA alone can also
         # belong to another pull request against another base, or to a fork.
@@ -215,6 +260,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          WORKSPACE_RUN: ${{ needs.changes.outputs.workspace_run }}
         run: |
           [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ && $PR_NUMBER =~ ^[0-9]+$ ]] || exit 0
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$HEAD_SHA" --jq .tree.sha) || exit 0
@@ -250,16 +296,18 @@ jobs:
             fi
             reuse_note=" (base moved only on non-Rust paths)"
           fi
-          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sonar-pr.yml/runs?head_sha=$HEAD_SHA&event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(any(.pull_requests[]; .number == $PR_NUMBER)) | .id"); do
+          [[ $WORKSPACE_RUN =~ ^[1-9][0-9]*$ ]] || WORKSPACE_RUN=''
+          for run in $WORKSPACE_RUN $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sonar-pr.yml/runs?head_sha=$HEAD_SHA&event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(any(.pull_requests[]; .number == $PR_NUMBER)) | .id"); do
             dir="$RUNNER_TEMP/sonar-pr-$run"
             gh run download "$run" --repo "$GITHUB_REPOSITORY" --name coverage-rust --dir "$dir" || continue
             report="$dir/coverage-rust.lcov"
             # A whole report ends with end_of_record; a cut-off one is measured afresh.
-            if grep -q '^SF:' "$report" && ! grep -q '^SF:\.github/sonar/' "$report" &&
+            if [[ -f $report && ! -L $report ]] && grep -q '^SF:.' "$report" &&
+              grep -qE '^DA:[0-9]+,[0-9]+' "$report" && ! grep -q '^SF:\.github/sonar/' "$report" &&
               [[ $(tail -n 1 "$report") == end_of_record ]]; then
               mv "$report" coverage-rust.lcov
               echo 'reused=true' >> "$GITHUB_OUTPUT"
-              echo "Reused the report of Sonar PR coverage run $run for $HEAD_SHA${reuse_note}." >> "$GITHUB_STEP_SUMMARY"
+              echo "Reused the report of coverage run $run for $HEAD_SHA${reuse_note}." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done
@@ -351,23 +399,22 @@ jobs:
   # on Windows; this required check fast-passes on docs/YAML-only ready PRs.
   windows-test:
     needs: [changes]
-    if: >-
+    if: &platform_checks >-
       !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: windows-latest
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+        (needs.changes.result == 'success' && needs.changes.outputs.early != ''))
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.platform_run && 'ubuntu-latest' || 'windows-latest' }}
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: "0"
       HERMES_NO_BROWSER: "1"
       LLVM_PROFILE_FILE_NAME: reformed-agent-%p-%m.profraw
-      RUN_RUST: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.rust_changed != 'false' }}
+      RUN_RUST: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || (needs.changes.outputs.rust_changed != 'false' && !needs.changes.outputs.platform_run) }}
     steps:
-      - name: Docs/metadata fast-pass
+      - name: Report the Windows check
         if: env.RUN_RUST != 'true'
-        shell: pwsh
-        run: |
-          Write-Output "No Rust changes; fast-passed required windows-test check."
+        run: echo "The Windows tests are unchanged or passed on this draft."
       - name: Checkout
         if: env.RUN_RUST == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -704,7 +751,7 @@ jobs:
         if: env.RUN_RUST == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-rust-windows
+          name: coverage-rust-windows${{ needs.changes.outputs.early }}
           path: coverage-rust-windows.lcov
           if-no-files-found: error
           retention-days: 1
@@ -723,6 +770,7 @@ jobs:
     needs: [changes, coverage, windows-test]
     if: >-
       !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       needs.coverage.result == 'success' &&
       needs.windows-test.result == 'success' &&
       (github.event_name != 'pull_request' ||
@@ -744,7 +792,7 @@ jobs:
           name: coverage-rust
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage-rust-windows
+          name: ${{ needs.changes.outputs.platform_run && 'platform-coverage' || 'coverage-rust-windows' }}
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -759,7 +807,9 @@ jobs:
     if: >-
       !cancelled() &&
       (github.event_name != 'pull_request' ||
-        (!github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.desktop_gateway == 'true')))
+        ((!github.event.pull_request.draft || needs.changes.outputs.early != '') &&
+         (needs.changes.result != 'success' ||
+          (!needs.changes.outputs.platform_run && needs.changes.outputs.desktop_gateway == 'true'))))
     strategy:
       fail-fast: false
       matrix:
@@ -817,14 +867,12 @@ jobs:
     needs: [changes]
     # Branch protection requires each target by name. Skipping the matrix
     # leaves those checks pending, so a change that no build reads skips the steps.
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: *platform_checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
-      RUN_BUILD: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.cross_build != 'false' }}
+      RUN_BUILD: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || (needs.changes.outputs.cross_build != 'false' && !needs.changes.outputs.platform_run) }}
     strategy:
       fail-fast: false
       matrix:
@@ -836,7 +884,7 @@ jobs:
     steps:
       - name: Pass the required check without a build
         if: env.RUN_BUILD != 'true'
-        run: echo "No change to what ${{ matrix.target }} builds."
+        run: echo "The cross build is unchanged or passed on this draft."
       - name: Checkout
         if: env.RUN_BUILD == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -900,9 +948,7 @@ jobs:
   macos-build:
     needs: [changes]
     # Both macOS targets are required by name, as in cross-build.
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: *platform_checks
     strategy:
       matrix:
         include:
@@ -915,7 +961,7 @@ jobs:
     # sensitive, because macos-test's linked-home test builds and starts that program.
     runs-on: >-
       ${{ (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
-      (needs.changes.outputs.rust_changed != 'false' &&
+      (!needs.changes.outputs.platform_run && needs.changes.outputs.rust_changed != 'false' &&
       (matrix.target != 'aarch64-apple-darwin' || needs.changes.outputs.release_sensitive != 'false'))) &&
       matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
@@ -925,7 +971,7 @@ jobs:
     steps:
       - name: Pass the required check without a Mac
         if: runner.os != 'macOS'
-        run: echo "No Rust changes, or macos-test builds ${{ matrix.target }} for this pull request."
+        run: echo "The separate macOS build is unnecessary or passed on this draft."
       - name: Checkout
         if: runner.os == 'macOS'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -952,9 +998,7 @@ jobs:
 
   macos-test:
     needs: [changes]
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: *platform_checks
     outputs:
       uploaded: ${{ steps.upload_macos_coverage.outcome == 'success' }}
       fast_passed: ${{ steps.fast_pass.outcome == 'success' }}
@@ -966,7 +1010,7 @@ jobs:
       ${{ (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository ||
       needs.changes.result != 'success' ||
-      needs.changes.outputs.rust_changed != 'false') && 'macos-latest' || 'ubuntu-latest' }}
+      (needs.changes.outputs.rust_changed != 'false' && !needs.changes.outputs.platform_run)) && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: 0
@@ -977,7 +1021,7 @@ jobs:
       - name: Pass the required check without a Mac
         id: fast_pass
         if: runner.os != 'macOS'
-        run: echo "No Rust changes; fast-passed required macos-test check."
+        run: echo "The macOS tests are unchanged or passed on this draft."
       - name: Checkout
         if: runner.os == 'macOS'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1075,7 +1119,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-rust-macos
+          name: coverage-rust-macos${{ needs.changes.outputs.early }}
           path: |
             coverage-rust-macos.lcov
             coverage-rust-macos-reply.lcov
@@ -1090,10 +1134,11 @@ jobs:
   # through codecov-docs below.
   codecov-macos:
     name: upload macOS coverage to Codecov
-    needs: [macos-test]
+    needs: [changes, macos-test]
     if: >-
       !cancelled() && needs.macos-test.result == 'success' &&
-      needs.macos-test.outputs.uploaded == 'true'
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.macos-test.outputs.uploaded == 'true' || needs.changes.outputs.platform_run != '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -1107,7 +1152,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage-rust-macos
+          name: ${{ needs.changes.outputs.platform_run && 'platform-coverage' || 'coverage-rust-macos' }}
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -1130,6 +1175,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       needs.changes.result == 'success' &&
       needs.changes.outputs.desktop_ui != 'true' &&
+      !needs.changes.outputs.platform_run &&
       needs.macos-test.result == 'success' &&
       needs.macos-test.outputs.fast_passed == 'true' &&
       needs.macos-test.outputs.uploaded != 'true'
@@ -1157,7 +1203,9 @@ jobs:
     if: >-
       !cancelled() &&
       (github.event_name != 'pull_request' ||
-        (!github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.macos_desktop_gateway == 'true')))
+        ((!github.event.pull_request.draft || needs.changes.outputs.early != '') &&
+         (needs.changes.result != 'success' ||
+          (!needs.changes.outputs.platform_run && needs.changes.outputs.macos_desktop_gateway == 'true'))))
     runs-on: macos-latest
     timeout-minutes: 30
     env:
