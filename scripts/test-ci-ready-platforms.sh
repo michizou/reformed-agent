@@ -20,7 +20,8 @@ git() {
         'rev-parse --verify HEAD^2') echo "$HEAD_SHA" ;;
         'rev-parse --verify HEAD^{tree}') echo "$TREE" ;;
         'diff --quiet HEAD^2 HEAD') [[ ${DRIFT:-false} == false ]] ;;
-        'diff --quiet HEAD^1 HEAD -- crates/*.rs scripts/ci-linux-coverage.sh desktop/ui/app.js') [[ ${RUST:-false} == false ]] ;;
+        'diff --quiet HEAD^1 HEAD -- .github/sonar/*.rs') [[ ${READER:-false} == false ]] ;;
+        'diff --quiet HEAD^1 HEAD -- crates/*.rs scripts/ci-linux-coverage.sh') [[ ${RUST:-false} == false ]] ;;
         *) return 1 ;;
     esac
 }
@@ -34,6 +35,11 @@ gh() {
         'run download')
             [[ $3 == 123 && $4 == --repo && $5 == example/project && $6 == --name &&
                $8 == --dir && $IS_DRAFT == false ]] || return 1
+            if [[ $7 == coverage-rust ]]; then
+                mkdir -p "$9"
+                cp "$FIXTURE/fixture.lcov" "$9/coverage-rust.lcov"
+                return
+            fi
             local os
             case "$7" in
                 "coverage-rust-windows$EXPECT") os=windows ;;
@@ -61,7 +67,8 @@ check() {
 }
 check true "early=$EXPECT"$'\nworkspace=true' workflow
 RUST=true check true "early=$EXPECT" rust
-DRIFT=true check true "early=$EXPECT" changed-base
+RUST=true DRIFT=true check true "early=$EXPECT"$'\nworkspace=true' changed-base
+RUST=true READER=true check true "early=$EXPECT"$'\nworkspace=true' reader-records
 PR_NUMBER=incorrect check true '' bad-pr
 HEAD_SHA=missing check true '' bad-head
 BASE_SHA=missing check true '' bad-base
@@ -120,4 +127,29 @@ check false $'run=123\nworkspace_run=123' workspace
 for origin in "$tmp/windows/"*.lcov "$tmp/macos/"*.lcov; do
     cmp "$origin" "$RUNNER_TEMP/draft-platforms/${origin##*/}"
 done
+# A verified merge report works even if the head alone would be stale.
+# A partial file, a reader record or a miss must fall through to live coverage.
+awk '
+    { sub(/\r$/, "") }
+    /^        id: reuse$/ { step = 1 }
+    step && /^        run: \|$/ { body = 1; next }
+    body && NF && !/^          / { exit }
+    body { sub(/^          /, ""); print }
+' .github/workflows/ci-ready.yml > "$tmp/reuse"
+(
+    cd "$tmp"
+    export IS_DRAFT=false WORKSPACE_RUN=123
+    printf 'SF:src/lib.rs\nDA:1,1\nend_of_record\n' > fixture.lcov
+    : > "$GITHUB_OUTPUT"
+    bash -eo pipefail reuse
+    grep -qx 'reused=true' "$GITHUB_OUTPUT"
+    cmp fixture.lcov coverage-rust.lcov
+    rm coverage-rust.lcov
+    : > "$GITHUB_OUTPUT"
+    for invalid in 'SF:src/lib.rs' 'SF:.github/sonar/main.rs\nDA:1,1\nend_of_record'; do
+        printf '%b\n' "$invalid" > fixture.lcov
+        bash -eo pipefail reuse
+        [[ ! -s $GITHUB_OUTPUT && ! -e coverage-rust.lcov ]]
+    done
+)
 echo 'Platform reuse checks passed'

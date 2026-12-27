@@ -13,10 +13,11 @@ tree=$(git rev-parse --verify 'HEAD^{tree}') || exit 0
 suffix="-draft-$PR_NUMBER-$BASE_SHA-$HEAD_SHA-$tree-$BUILD_MODE"
 if [[ $IS_DRAFT == true ]]; then
     echo "early=$suffix" >> "$GITHUB_OUTPUT"
-    # Sonar already covers changed crate sources on the head. Fill the gap
-    # for workflow and build changes when the head is the exact merge tree.
-    if git diff --quiet HEAD^2 HEAD &&
-        git diff --quiet HEAD^1 HEAD -- 'crates/*.rs' scripts/ci-linux-coverage.sh desktop/ui/app.js; then
+    # Let Sonar measure changed Rust on the same tree. Otherwise cover
+    # the merge now. Reader changes add extra records to the Sonar report.
+    if ! git diff --quiet HEAD^2 HEAD ||
+        ! git diff --quiet HEAD^1 HEAD -- '.github/sonar/*.rs' ||
+        git diff --quiet HEAD^1 HEAD -- 'crates/*.rs' scripts/ci-linux-coverage.sh; then
         echo 'workspace=true' >> "$GITHUB_OUTPUT"
     fi
     exit 0

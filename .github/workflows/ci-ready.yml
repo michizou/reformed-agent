@@ -263,8 +263,28 @@ jobs:
           WORKSPACE_RUN: ${{ needs.changes.outputs.workspace_run }}
         run: |
           [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ && $PR_NUMBER =~ ^[0-9]+$ ]] || exit 0
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$HEAD_SHA" --jq .tree.sha) || exit 0
           reuse_note=""
+          try_report() {
+            local run=$1 dir="$RUNNER_TEMP/coverage-$1" report
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name coverage-rust --dir "$dir" || return 0
+            report="$dir/coverage-rust.lcov"
+            # Ignore truncated reports and extra records from the Sonar reader.
+            if [[ -f $report && ! -L $report ]] && grep -q '^SF:.' "$report" &&
+              grep -qE '^DA:[0-9]+,[0-9]+' "$report" && ! grep -q '^SF:\.github/sonar/' "$report" &&
+              [[ $(tail -n 1 "$report") == end_of_record ]]; then
+              mv "$report" coverage-rust.lcov
+              echo 'reused=true' >> "$GITHUB_OUTPUT"
+              echo "Reused the report of coverage run $run for $HEAD_SHA${reuse_note}." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          }
+
+          # The platform selector already verified the exact merge tree. A
+          # Sonar report instead measures the head, so check base drift first.
+          if [[ $WORKSPACE_RUN =~ ^[1-9][0-9]*$ ]]; then
+            try_report "$WORKSPACE_RUN"
+          fi
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$HEAD_SHA" --jq .tree.sha) || exit 0
           if [[ $tree != "$(git rev-parse 'HEAD^{tree}')" ]]; then
             if [[ "$(git rev-parse --verify --quiet HEAD^2 || true)" != "$HEAD_SHA" ]]; then
               echo "The base has moved on from this head, so the suite runs here." >> "$GITHUB_STEP_SUMMARY"
@@ -296,20 +316,8 @@ jobs:
             fi
             reuse_note=" (base moved only on non-Rust paths)"
           fi
-          [[ $WORKSPACE_RUN =~ ^[1-9][0-9]*$ ]] || WORKSPACE_RUN=''
-          for run in $WORKSPACE_RUN $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sonar-pr.yml/runs?head_sha=$HEAD_SHA&event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(any(.pull_requests[]; .number == $PR_NUMBER)) | .id"); do
-            dir="$RUNNER_TEMP/sonar-pr-$run"
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name coverage-rust --dir "$dir" || continue
-            report="$dir/coverage-rust.lcov"
-            # A whole report ends with end_of_record; a cut-off one is measured afresh.
-            if [[ -f $report && ! -L $report ]] && grep -q '^SF:.' "$report" &&
-              grep -qE '^DA:[0-9]+,[0-9]+' "$report" && ! grep -q '^SF:\.github/sonar/' "$report" &&
-              [[ $(tail -n 1 "$report") == end_of_record ]]; then
-              mv "$report" coverage-rust.lcov
-              echo 'reused=true' >> "$GITHUB_OUTPUT"
-              echo "Reused the report of coverage run $run for $HEAD_SHA${reuse_note}." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sonar-pr.yml/runs?head_sha=$HEAD_SHA&event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(any(.pull_requests[]; .number == $PR_NUMBER)) | .id"); do
+            try_report "$run"
           done
       - name: Fetch upstream parity reference
         if: env.RUN_RUST == 'true' && steps.reuse.outputs.reused != 'true'
