@@ -18,12 +18,15 @@ pub(super) fn find_openclaw_shell_refs(homes: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A line inside a quoted string can look like a comment or a standalone command.
-fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
+/// Each line of `text`, whether it is part of a quoted string, where it can look like a comment or
+/// a standalone command, and whether it is inside brackets, where it can be an array's element.
+fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool, bool)> {
     let mut quote = None;
+    let mut brackets = 0_usize;
     // A here-document can contain arbitrary command-looking text. Leave it for manual review.
     let mut heredoc = None;
     text.split_inclusive('\n').map(move |line| {
+        let bracketed = brackets > 0;
         if let Some((end, tabs)) = heredoc {
             let body = line.trim_end_matches(['\n', '\r']);
             let body = if tabs {
@@ -34,7 +37,7 @@ fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
             if Some(body) == end {
                 heredoc = None;
             }
-            return (line, true);
+            return (line, true, bracketed);
         }
         let inside = quote.is_some();
         let mut chars = line.chars();
@@ -42,7 +45,12 @@ fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
         while let Some(ch) = chars.next() {
             match ch {
                 '#' if word_start && quote.is_none() => break,
-                '<' if quote.is_none() && chars.as_str().starts_with('<') => {
+                // A command substitution in double quotes can hold a here-document too.
+                '<' if chars.as_str().starts_with('<')
+                    && (quote.is_none()
+                        || (quote != Some('\'')
+                            && (inside || line.contains("$(") || line.contains('`')))) =>
+                {
                     chars.next();
                     let tail = chars.as_str();
                     if tail.starts_with('<') {
@@ -61,7 +69,7 @@ fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
                             end.filter(|_| !marker.contains("<<")),
                             tail.starts_with('-'),
                         ));
-                        return (line, true);
+                        return (line, true, bracketed);
                     }
                 }
                 '\\' if quote != Some('\'') => {
@@ -69,16 +77,18 @@ fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
                 }
                 _ if quote == Some(ch) => quote = None,
                 '\'' | '"' | '`' if quote.is_none() => quote = Some(ch),
+                '(' if quote.is_none() => brackets += 1,
+                ')' if quote.is_none() => brackets = brackets.saturating_sub(1),
                 _ => {}
             }
             word_start = ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')');
         }
-        (line, inside || quote.is_some())
+        (line, inside || quote.is_some(), bracketed)
     })
 }
 
 /// Exclude whole-line comments and previously disabled commands outside quoted strings.
-fn uses_openclaw((line, quoted): (&str, bool)) -> bool {
+fn uses_openclaw((line, quoted, _): (&str, bool, bool)) -> bool {
     let line = line.trim_start().to_ascii_lowercase();
     (quoted || !(line.starts_with('#') || line.starts_with(OFF)))
         && (line.contains("openclaw") || line.contains("clawdbot"))
@@ -95,7 +105,13 @@ fn stands_alone(previous: &str, line: &str) -> bool {
         Some("." | "eval" | "source" | "openclaw" | "clawdbot") => true,
         _ => false,
     };
+    // `openclaw ()` names a function. Without it, the body below would run by itself.
+    let names_function = line
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|word| word.starts_with('('));
     single
+        && !names_function
         && !line.contains("PATH=")
         && !line.contains("PATH+=")
         && !line.contains(['#', ';', '&', '|', '<', '>'])
@@ -109,10 +125,10 @@ fn stands_alone(previous: &str, line: &str) -> bool {
 /// `text` with each OpenClaw line that stands alone turned off, and the numbers of the others.
 fn turn_off_openclaw(text: &str) -> (String, Vec<usize>) {
     let (mut out, mut left, mut previous) = (String::with_capacity(text.len()), Vec::new(), "");
-    for (index, (line, quoted)) in shell_lines(text).enumerate() {
+    for (index, (line, quoted, bracketed)) in shell_lines(text).enumerate() {
         let mut rest = line;
-        if uses_openclaw((line, quoted)) {
-            if !quoted && stands_alone(previous, line) {
+        if uses_openclaw((line, quoted, bracketed)) {
+            if !quoted && !bracketed && stands_alone(previous, line) {
                 rest = line.trim_start();
                 out.push_str(&line[..line.len() - rest.len()]);
                 out.push_str(OFF);

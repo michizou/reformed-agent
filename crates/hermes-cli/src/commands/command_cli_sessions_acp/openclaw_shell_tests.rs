@@ -63,6 +63,11 @@ fn cleanup_disables_direct_commands_but_never_edits_heredoc_text() {
         "echo $((1<<2))\n",
         "cat <<EOF\nexample\nEOF\n",
         "cat <<-'END'\ndata\n\tEND\n",
+        "printf '$(<<x'\n",
+        "echo \"a << b\"\n",
+        "echo \"$((1<<2))\"\n",
+        "echo \"(\" \\( # (\n",
+        "(\n  cd /\n)\n",
     ] {
         let script = format!("{prefix}openclaw start\n");
         assert_eq!(
@@ -80,6 +85,49 @@ fn cleanup_disables_direct_commands_but_never_edits_heredoc_text() {
     );
     let script = "cat <<'END OF TEXT'\nEND\nopenclaw start\nEND OF TEXT\n";
     assert_eq!(turn_off_openclaw(script), (script.to_owned(), vec![3]));
+}
+
+#[test]
+fn cleanup_never_edits_a_line_that_is_only_part_of_a_command() {
+    // Each script ends with a command of its own, the only line to turn off.
+    for (script, expected) in [
+        (
+            "openclaw ()\n{\n  cd ~/claw && exec node cli.js\n}\n",
+            vec![1],
+        ),
+        ("openclaw ( )\n{\n  true\n}\n", vec![1]),
+        (
+            "tools=(\n  git\n  openclaw\n  # openclaw\n  ')'\n  clawdbot\n)\n",
+            vec![3, 6],
+        ),
+        ("all=(\n  $(ls)\n  openclaw\n)\n", vec![3]),
+        (
+            "for tool in git \\\n  openclaw \\\n  clawdbot\ndo\n  true\ndone\n",
+            vec![2, 3],
+        ),
+        (
+            "case $1 in\n  a) true;;\n  openclaw) true;;\n  openclaw )\n  true;;\nesac\n\
+             tools=(\n  openclaw\n)\n",
+            vec![3, 4, 8],
+        ),
+        (
+            "x=\"$(cat <<END\na 5\" screen\nopenclaw start\nEND\n)\"\n",
+            vec![3],
+        ),
+        (
+            "x=\"$(\ncat <<END\na 5\" screen\nopenclaw start\nEND\n)\"\n",
+            vec![4],
+        ),
+        (
+            "x=\"`cat <<END\na 5\" screen\nopenclaw start\nEND\n`\"\n",
+            vec![3],
+        ),
+    ] {
+        assert_eq!(
+            turn_off_openclaw(&format!("{script}openclaw start\n")),
+            (format!("{script}: # openclaw start\n"), expected)
+        );
+    }
 }
 
 #[test]
