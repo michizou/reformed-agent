@@ -1281,6 +1281,146 @@ mod tests {
     }
 
     #[test]
+    fn test_cursor_columns_follow_display_width_for_wide_characters() {
+        assert_eq!(TuiState::cursor_row_col("あいう", "あ".len()), (0, 2));
+        assert_eq!(TuiState::cursor_row_col("あいう", "あい".len()), (0, 4));
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col("あいうえお", "あいうえお".len(), 80),
+            (0, 10)
+        );
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col("あいうえお", "あいうえお".len(), 8),
+            (1, 2)
+        );
+        assert_eq!(TuiState::composer_visual_line_count("あいうえお", 8), 2);
+        assert_eq!(TuiState::composer_visual_line_count("a\nb", 80), 2);
+        assert_eq!(TuiState::composer_visual_line_count("あ", 0), 1);
+    }
+
+    #[test]
+    fn composer_wrap_matches_cursor_layout_across_word_and_wide_wrapping() {
+        let text = "hello world";
+        let lines = TuiState::composer_visual_lines(text, 8);
+        let rendered: Vec<&str> = lines.iter().map(|line| &text[line.start..line.end]).collect();
+        assert_eq!(rendered, vec!["hello ", "world"]);
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col(text, text.len(), 8),
+            (1, 5)
+        );
+        let partial = "hello wor";
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col(partial, partial.len(), 8),
+            (1, 3)
+        );
+        let exact = "abcdefgh";
+        assert_eq!(TuiState::composer_visual_lines(exact, 8).len(), 1);
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col(exact, exact.len(), 8),
+            (0, 8)
+        );
+        let long = "supercalifragilistic";
+        assert_eq!(TuiState::composer_visual_line_count(long, 8), 3);
+
+        let wide = "あいうえお";
+        let lines = TuiState::composer_visual_lines(wide, 8);
+        let rendered: Vec<&str> = lines.iter().map(|line| &wide[line.start..line.end]).collect();
+        assert_eq!(rendered, vec!["あいうえ", "お"]);
+        assert!(TuiState::composer_visual_line_count("a       b", 4) >= 2);
+        assert_eq!(TuiState::composer_visual_line_count("a\n", 8), 2);
+        assert_eq!(
+            TuiState::composer_cursor_screen_row_col("a\n", 2, 8),
+            (1, 0)
+        );
+    }
+
+    #[test]
+    fn test_native_editor_moves_and_deletes_whole_graphemes() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut state = TuiState {
+            input: "a\u{0301}b".to_string(),
+            cursor_position: "a\u{0301}b".len(),
+            ..Default::default()
+        };
+        state.apply_editor_input(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(state.cursor_position, "a\u{0301}".len());
+        state.apply_editor_input(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(state.cursor_position, state.input.len());
+        state.cursor_position = "a\u{0301}".len();
+        state.apply_editor_input(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(state.input, "b");
+        assert_eq!(state.cursor_position, 0);
+        state.input = "a\u{0301}b".to_string();
+        state.cursor_position = 0;
+        state.apply_editor_input(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(state.input, "b");
+    }
+
+    #[test]
+    fn test_vertical_cursor_movement_uses_display_columns() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let up = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        let mut state = TuiState {
+            input: "あいう\nabcdef".to_string(),
+            cursor_position: "あいう".len(),
+            ..Default::default()
+        };
+        state.apply_editor_input(down);
+        assert_eq!(state.cursor_position, "あいう\nabcdef".len());
+        state.apply_editor_input(up);
+        assert_eq!(state.cursor_position, "あいう".len());
+
+        state.input = "あいう\nab".to_string();
+        state.cursor_position = "あいう".len();
+        state.apply_editor_input(down);
+        assert_eq!(state.cursor_position, state.input.len());
+    }
+
+    #[test]
+    fn input_box_cursor_uses_display_width_and_wrapped_rows() {
+        let mut state = TuiState {
+            mode: InputMode::Insert,
+            input: "あいうえお".into(),
+            cursor_position: "あいうえお".len(),
+            ..TuiState::default()
+        };
+        let wide = Rect::new(0, 0, 22, 5);
+        let mut cursor = None;
+        let _ = rendered_frame(wide.width, wide.height, |frame, colors| {
+            cursor = render_input(frame, &state, wide, colors);
+        });
+        assert_eq!(cursor, Some(Position { x: 11, y: 1 }));
+
+        let narrow = Rect::new(0, 0, 10, 5);
+        let mut cursor = None;
+        let _ = rendered_frame(narrow.width, narrow.height, |frame, colors| {
+            cursor = render_input(frame, &state, narrow, colors);
+        });
+        assert_eq!(cursor, Some(Position { x: 3, y: 2 }));
+
+        state.cursor_position = 0;
+        let mut cursor = None;
+        let _ = rendered_frame(wide.width, wide.height, |frame, colors| {
+            cursor = render_input(frame, &state, wide, colors);
+        });
+        assert_eq!(cursor, Some(Position { x: 1, y: 1 }));
+
+        state.cursor_position = state.input.len();
+        let exact = Rect::new(0, 0, 12, 5);
+        let mut cursor = None;
+        let _ = rendered_frame(exact.width, exact.height, |frame, colors| {
+            cursor = render_input(frame, &state, exact, colors);
+        });
+        assert_eq!(
+            cursor,
+            Some(Position { x: 10, y: 1 }),
+            "a full row keeps the cursor on row 0 without a phantom next row"
+        );
+    }
+
+    #[test]
     fn test_native_editor_input_inserts_and_deletes_at_cursor() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -1757,6 +1897,22 @@ mod tests {
                 "us".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn test_hard_wrap_segments_counts_wide_characters_as_two_columns() {
+        let wrapped = hard_wrap_segments("こんにちは世界", 8);
+        assert_eq!(
+            wrapped,
+            vec!["こんにち".to_string(), "は世界".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_truncate_display_width_counts_wide_characters_as_two_columns() {
+        assert_eq!(truncate_display_width("あいうえお", 5), "あい…");
+        assert_eq!(truncate_display_width("あいうえお", 4), "あ…");
+        assert!(UnicodeWidthStr::width(truncate_display_width("あいうえお", 6).as_str()) <= 6);
     }
 
     #[test]

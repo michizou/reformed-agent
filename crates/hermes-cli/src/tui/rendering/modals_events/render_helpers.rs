@@ -27,9 +27,9 @@ fn render_completions_popup(
         .map(|c| {
             let desc = crate::commands::help_for(c).unwrap_or("");
             if desc.is_empty() {
-                c.chars().count()
+                UnicodeWidthStr::width(c.as_str())
             } else {
-                format!("{c} — {desc}").chars().count()
+                UnicodeWidthStr::width(format!("{c} — {desc}").as_str())
             }
         })
         .max()
@@ -231,11 +231,11 @@ fn render_picker_modal(
                     absolute_number, item.label
                 );
                 let available = rows_area.width.saturating_sub(2) as usize;
-                let primary = truncate_chars(&text, available);
+                let primary = truncate_display_width(&text, available);
                 if item.detail.is_empty() {
                     Line::from(vec![Span::styled(primary, row_style)])
                 } else {
-                    let detail = truncate_chars(
+                    let detail = truncate_display_width(
                         &format!("  {}", item.detail),
                         rows_area.width.saturating_sub(2) as usize,
                     );
@@ -257,7 +257,7 @@ fn render_picker_modal(
 
     let query_line = match &modal.kind {
         PickerKind::InteractiveQuestion { prompt } => {
-            format!("Question: {}", truncate_chars(prompt, 200))
+            format!("Question: {}", truncate_display_width(prompt, 200))
         }
         _ => format!(
             "Search: {}",
@@ -270,7 +270,7 @@ fn render_picker_modal(
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
-            truncate_chars(&query_line, query_area.width as usize),
+            truncate_display_width(&query_line, query_area.width as usize),
             Style::default()
                 .fg(colors.accent)
                 .bg(colors.status_bar_bg)
@@ -290,7 +290,7 @@ fn render_picker_modal(
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
-            truncate_chars(footer, footer_area.width as usize),
+            truncate_display_width(footer, footer_area.width as usize),
             Style::default()
                 .fg(colors.status_bar_dim)
                 .bg(colors.status_bar_bg),
@@ -353,6 +353,7 @@ fn render_input(
         ));
     }
 
+    let inner = block.inner(area);
     let input_text = if state.input.is_empty()
         && state.mode == InputMode::Insert
         && !state.history_search_active
@@ -365,12 +366,11 @@ fn render_input(
                 .add_modifier(Modifier::ITALIC),
         )))
     } else {
-        Text::from(state.input_line_text())
+        Text::from(state.composer_wrapped_lines(inner.width as usize))
     };
     let input = Paragraph::new(input_text)
-        .block(block.clone())
-        .style(Style::default().fg(colors.foreground).bg(colors.background))
-        .wrap(Wrap { trim: false });
+        .block(block)
+        .style(Style::default().fg(colors.foreground).bg(colors.background));
 
     frame.render_widget(Clear, area);
     frame.render_widget(input, area);
@@ -379,11 +379,11 @@ fn render_input(
         return None;
     }
 
-    let inner = block.inner(area);
     if inner.width == 0 || inner.height == 0 {
         return None;
     }
-    let (row, col) = TuiState::cursor_row_col(&state.input, state.cursor_position);
+    let (row, col) =
+        TuiState::composer_cursor_screen_row_col(&state.input, state.cursor_position, inner.width as usize);
     Some(Position {
         x: inner.x + (col as u16).min(inner.width.saturating_sub(1)),
         y: inner.y + (row as u16).min(inner.height.saturating_sub(1)),
@@ -490,7 +490,7 @@ fn render_status(
     if !state.sticky_prompt.is_empty() {
         status_text.push_str(&format!(
             " | ↳ {}",
-            truncate_chars(&state.sticky_prompt, 40)
+            truncate_display_width(&state.sticky_prompt, 40)
         ));
     }
     if !state.status_message.is_empty() || !scroll_hint.is_empty() {
@@ -541,19 +541,27 @@ fn transcript_divider(content_width: u16) -> String {
     format!(" ╰{}", rule)
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
+fn truncate_display_width(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
         return String::new();
     }
-    let char_count = text.chars().count();
-    if char_count <= max_chars {
+    if UnicodeWidthStr::width(text) <= max_width {
         return text.to_string();
     }
-    if max_chars <= 1 {
+    if max_width <= 1 {
         return "…".to_string();
     }
-    let take = max_chars.saturating_sub(1);
-    let mut out: String = text.chars().take(take).collect();
+    let limit = max_width.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for grapheme in UnicodeSegmentation::graphemes(text, true) {
+        let width = UnicodeWidthStr::width(grapheme);
+        if width > 0 && used + width > limit {
+            break;
+        }
+        out.push_str(grapheme);
+        used += width;
+    }
     out.push('…');
     out
 }
@@ -582,56 +590,57 @@ fn fit_status_line(text: &str, width: usize) -> String {
     out
 }
 
-fn hard_wrap_segments(text: &str, max_chars: usize) -> Vec<String> {
-    let width = max_chars.max(1);
+fn hard_wrap_segments(text: &str, max_width: usize) -> Vec<String> {
+    let width = max_width.max(1);
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return vec![String::new()];
     }
     let mut segments = Vec::new();
     let mut current = String::new();
-    let mut current_len = 0usize;
+    let mut current_width = 0usize;
 
     for token in trimmed.split_whitespace() {
-        let token_len = token.chars().count();
-        if token_len > width {
+        let token_width = UnicodeWidthStr::width(token);
+        if token_width > width {
             if !current.is_empty() {
                 segments.push(std::mem::take(&mut current));
-                current_len = 0;
+                current_width = 0;
             }
             let mut chunk = String::new();
-            let mut chunk_len = 0usize;
-            for ch in token.chars() {
-                chunk.push(ch);
-                chunk_len += 1;
-                if chunk_len >= width {
+            let mut chunk_width = 0usize;
+            for grapheme in UnicodeSegmentation::graphemes(token, true) {
+                let grapheme_width = UnicodeWidthStr::width(grapheme);
+                if chunk_width > 0 && chunk_width + grapheme_width > width {
                     segments.push(std::mem::take(&mut chunk));
-                    chunk_len = 0;
+                    chunk_width = 0;
                 }
+                chunk.push_str(grapheme);
+                chunk_width += grapheme_width;
             }
             if !chunk.is_empty() {
                 current = chunk;
-                current_len = chunk_len;
+                current_width = chunk_width;
             }
             continue;
         }
 
         let needed = if current.is_empty() {
-            token_len
+            token_width
         } else {
-            current_len + 1 + token_len
+            current_width + 1 + token_width
         };
         if needed <= width {
             if !current.is_empty() {
                 current.push(' ');
-                current_len += 1;
+                current_width += 1;
             }
             current.push_str(token);
-            current_len += token_len;
+            current_width += token_width;
         } else {
             segments.push(std::mem::take(&mut current));
             current.push_str(token);
-            current_len = token_len;
+            current_width = token_width;
         }
     }
     if !current.is_empty() {

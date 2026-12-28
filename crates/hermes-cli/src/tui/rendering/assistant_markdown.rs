@@ -159,7 +159,7 @@ fn render_assistant_markdown_lines(
                     ));
                 }
                 row_spans.push(Span::styled(
-                    truncate_chars(cell, 24),
+                    truncate_display_width(cell, 24),
                     Style::default()
                         .fg(colors.status_bar_text)
                         .bg(colors.background),

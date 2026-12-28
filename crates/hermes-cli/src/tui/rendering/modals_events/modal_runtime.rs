@@ -842,7 +842,7 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                                         || lower.contains("fallback")
                                     {
                                         state.processing_degraded = true;
-                                        state.degraded_notes.push(truncate_chars(message, 120));
+                                        state.degraded_notes.push(truncate_display_width(message, 120));
                                         if state.degraded_notes.len() > 4 {
                                             let drop_count = state.degraded_notes.len() - 4;
                                             state.degraded_notes.drain(0..drop_count);

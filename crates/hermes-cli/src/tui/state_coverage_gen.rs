@@ -91,7 +91,7 @@ fn blocking_action_sets_the_phase_and_reports_progress() {
     let long_label = "é".repeat(125);
     state.mark_blocking_action(&long_label);
 
-    let shortened = truncate_chars(&long_label, 100);
+    let shortened = truncate_display_width(&long_label, 100);
     assert_ne!(shortened, long_label);
     assert_eq!(state.processing_phase_label, shortened);
     assert_eq!(state.processing_phase_progress, 70);
@@ -317,11 +317,14 @@ fn timestamps_command_toggles_and_returns_the_value_to_persist() {
 #[test]
 fn input_lines_preserve_empty_rows_and_vertical_movement_stays_on_boundaries() {
     let mut state = TuiState::default();
-    assert_eq!(state.input_line_text(), [Line::from("")]);
+    assert_eq!(
+        state.composer_wrapped_lines(80),
+        [Line::from("")]
+    );
 
     state.input = "é界\nβ\n\n".to_string();
     assert_eq!(
-        state.input_line_text(),
+        state.composer_wrapped_lines(80),
         [
             Line::from("é界"),
             Line::from("β"),

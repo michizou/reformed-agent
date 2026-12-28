@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // See LICENSE and NOTICE for copyright notices and Reformed Agent attribution.
 
-use crate::tui::{fit_status_line, fuzzy_subsequence_score, hard_wrap_segments, truncate_chars};
+use crate::tui::{fit_status_line, fuzzy_subsequence_score, hard_wrap_segments, truncate_display_width};
 
 #[test]
 fn fuzzy_subsequence_score_empty_inputs_return_zero() {
@@ -30,12 +30,12 @@ fn fuzzy_subsequence_score_missing_char_returns_zero() {
 }
 
 #[test]
-fn truncate_chars_edge_cases() {
-    assert_eq!(truncate_chars("abc", 0), "");
-    assert_eq!(truncate_chars("abc", 1), "…");
-    assert_eq!(truncate_chars("abcdef", 4), "abc…");
-    assert_eq!(truncate_chars("ab", 5), "ab");
-    assert_eq!(truncate_chars("abc", 3), "abc");
+fn truncate_display_width_edge_cases() {
+    assert_eq!(truncate_display_width("abc", 0), "");
+    assert_eq!(truncate_display_width("abc", 1), "…");
+    assert_eq!(truncate_display_width("abcdef", 4), "abc…");
+    assert_eq!(truncate_display_width("ab", 5), "ab");
+    assert_eq!(truncate_display_width("abc", 3), "abc");
 }
 
 #[test]

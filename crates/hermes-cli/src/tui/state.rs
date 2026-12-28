@@ -312,7 +312,7 @@ impl TuiState {
     }
 
     fn mark_blocking_action(&mut self, label: impl AsRef<str>) {
-        let label = truncate_chars(label.as_ref().trim(), 100);
+        let label = truncate_display_width(label.as_ref().trim(), 100);
         if label.is_empty() {
             return;
         }
@@ -343,7 +343,7 @@ impl TuiState {
         if self.processing_degraded && !self.degraded_notes.is_empty() {
             self.push_activity(format!(
                 "fallback notes: {}",
-                truncate_chars(&self.degraded_notes.join(" | "), 220)
+                truncate_display_width(&self.degraded_notes.join(" | "), 220)
             ));
         }
         self.processing = false;
@@ -387,7 +387,7 @@ impl TuiState {
         } else {
             format!(
                 "phase: {} ({}%)",
-                truncate_chars(&self.processing_phase_label, 64),
+                truncate_display_width(&self.processing_phase_label, 64),
                 self.processing_phase_progress
             )
         };
@@ -437,7 +437,7 @@ impl TuiState {
             self.processing_phase = phase;
         }
         if !label.is_empty() {
-            self.processing_phase_label = truncate_chars(label, 120);
+            self.processing_phase_label = truncate_display_width(label, 120);
         }
         if let Some(progress) = progress_pct {
             self.processing_phase_progress = progress.min(100);
@@ -469,7 +469,7 @@ impl TuiState {
         self.sticky_prompt = if prompt.is_empty() {
             String::new()
         } else {
-            truncate_chars(prompt, 120)
+            truncate_display_width(prompt, 120)
         };
     }
 }
