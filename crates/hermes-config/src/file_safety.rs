@@ -47,7 +47,7 @@ const PROJECT_ENV_NAMES: &[&str] = &[
 /// Credential files under each Hermes home (the root's and every profile's). From `mcp_auth.json` on they are
 /// this fork's: MCP server tokens, the skills hub token, paired devices' shared
 /// secrets and the memory providers' API keys.
-const CREDENTIAL_FILES: &[&str] = &[
+pub const CREDENTIAL_FILES: &[&str] = &[
     "auth.json",
     "auth.json.corrupt",
     "auth.lock",
@@ -80,7 +80,7 @@ const CREDENTIAL_FILES: &[&str] = &[
 /// Credential trees under the Hermes home. `auth` holds upstream's
 /// `auth/google_oauth.json` and this fork's `auth/tokens.json`; `weixin/accounts`
 /// holds this fork's WeChat bot tokens.
-const CREDENTIAL_DIRS: &[&str] = &[
+pub const CREDENTIAL_DIRS: &[&str] = &[
     "auth",
     "mcp-tokens",
     "browser-profile",

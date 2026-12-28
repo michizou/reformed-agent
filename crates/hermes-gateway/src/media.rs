@@ -126,12 +126,6 @@ const MEDIA_DELIVERY_DENIED_HOME_SUBPATHS: &[&str] = &[
 ];
 
 const MEDIA_DELIVERY_DENIED_HERMES_FILES: &[&str] = &[
-    ".env",
-    "auth.json",
-    "auth",
-    "mcp_auth.json",
-    "mcp-tokens",
-    "hub_token",
     "credentials",
     "config.yaml",
     "cli-config.yaml",
@@ -352,6 +346,8 @@ fn agent_store_paths(policy: &MediaDeliveryPolicy) -> Vec<PathBuf> {
         .flat_map(|home| {
             MEDIA_DELIVERY_DENIED_HERMES_FILES
                 .iter()
+                .chain(file_safety::CREDENTIAL_FILES)
+                .chain(file_safety::CREDENTIAL_DIRS)
                 .map(move |file| home.join(file))
         })
         .chain(policy.auth_file.clone())
@@ -1563,6 +1559,10 @@ mod tests {
                         ("config.yaml", false),
                         ("cli-config.yaml", false),
                         ("gateway.json", false),
+                        (".anthropic_oauth.json", false),
+                        ("webhook_subscriptions.json", false),
+                        ("weixin/accounts/fixture.json", false),
+                        ("cache/documents/report.pdf", true),
                         ("notes.txt", true),
                     ] {
                         assert_delivery(&home_or_profile.join(file), &policy, delivered);
