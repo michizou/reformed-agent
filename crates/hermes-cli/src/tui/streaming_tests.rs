@@ -370,14 +370,8 @@ fn streaming_renders_reasoning_tools_and_text_in_main_transcript() {
         vec![
             LiveTranscriptEntry::Thinking("plan the lookup".to_string()),
             LiveTranscriptEntry::Text("checking notes".to_string()),
-            LiveTranscriptEntry::ToolStart {
-                tool: "fixture_read".to_string(),
-                args_preview: "{\"path\":\"notes.md\"}".to_string(),
-            },
-            LiveTranscriptEntry::ToolComplete {
-                tool: "fixture_read".to_string(),
-                result_preview: "line one\nline two".to_string(),
-            },
+            LiveTranscriptEntry::ToolStart("fixture_read".to_string()),
+            LiveTranscriptEntry::ToolComplete("fixture_read".to_string()),
             LiveTranscriptEntry::Text("final answer".to_string()),
         ]
     );
@@ -395,13 +389,17 @@ fn streaming_renders_reasoning_tools_and_text_in_main_transcript() {
         "reasoning",
         "plan the lookup",
         "checking notes",
-        "fixture_read",
-        "notes.md",
-        "line one",
-        "line two",
+        "↳ fixture_read",
+        "✓ fixture_read",
         "final answer",
     ] {
         assert!(rendered.contains(expected), "missing {expected}: {rendered}");
+    }
+    for raw in ["notes.md", "line one", "line two"] {
+        assert!(
+            !rendered.contains(raw),
+            "raw tool output leaked into transcript ({raw}): {rendered}"
+        );
     }
 
     state.awaiting_run_complete = false;

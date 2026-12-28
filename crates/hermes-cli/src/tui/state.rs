@@ -9,16 +9,10 @@ pub enum LiveTranscriptEntry {
     Thinking(String),
     /// Streamed assistant answer text.
     Text(String),
-    /// A tool call started.
-    ToolStart {
-        tool: String,
-        args_preview: String,
-    },
-    /// A tool call completed with its result excerpt.
-    ToolComplete {
-        tool: String,
-        result_preview: String,
-    },
+    /// A tool call started (tool name only; raw args stay out of the transcript).
+    ToolStart(String),
+    /// A tool call completed (tool name only; raw output stays out of the transcript).
+    ToolComplete(String),
 }
 
 /// Mutable state for the TUI rendering loop.
@@ -287,21 +281,17 @@ impl TuiState {
         }
     }
 
-    fn record_live_tool_start(&mut self, tool: &str, args_preview: &str) {
-        self.live_transcript.push(LiveTranscriptEntry::ToolStart {
-            tool: tool.to_string(),
-            args_preview: args_preview.to_string(),
-        });
+    fn record_live_tool_start(&mut self, tool: &str) {
+        self.live_transcript
+            .push(LiveTranscriptEntry::ToolStart(tool.to_string()));
         if self.auto_follow_transcript {
             self.scroll_offset = 0;
         }
     }
 
-    fn record_live_tool_complete(&mut self, tool: &str, result_preview: &str) {
-        self.live_transcript.push(LiveTranscriptEntry::ToolComplete {
-            tool: tool.to_string(),
-            result_preview: result_preview.to_string(),
-        });
+    fn record_live_tool_complete(&mut self, tool: &str) {
+        self.live_transcript
+            .push(LiveTranscriptEntry::ToolComplete(tool.to_string()));
         if self.auto_follow_transcript {
             self.scroll_offset = 0;
         }
