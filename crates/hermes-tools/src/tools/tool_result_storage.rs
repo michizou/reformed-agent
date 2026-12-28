@@ -105,7 +105,20 @@ pub fn resolve_storage_dir() -> PathBuf {
     std::env::var_os("HERMES_TOOL_RESULT_STORAGE_DIR")
         .map(PathBuf::from)
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| PathBuf::from(STORAGE_DIR))
+        .unwrap_or_else(default_storage_dir)
+}
+
+fn default_storage_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        hermes_config::hermes_home()
+            .join("cache")
+            .join("hermes-results")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        PathBuf::from(STORAGE_DIR)
+    }
 }
 
 fn safe_file_stem(tool_use_id: &str) -> String {

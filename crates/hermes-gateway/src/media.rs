@@ -106,8 +106,20 @@ impl Default for MediaCacheConfig {
 }
 
 fn default_cache_dir() -> String {
-    std::env::var("HERMES_MEDIA_CACHE_DIR")
-        .unwrap_or_else(|_| "/tmp/hermes-media-cache".to_string())
+    std::env::var("HERMES_MEDIA_CACHE_DIR").unwrap_or_else(|_| {
+        #[cfg(target_os = "android")]
+        {
+            hermes_config::hermes_home()
+                .join("cache")
+                .join("media")
+                .to_string_lossy()
+                .into_owned()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            "/tmp/hermes-media-cache".to_string()
+        }
+    })
 }
 
 const MEDIA_DELIVERY_ALLOW_DIRS_ENV: &str = "HERMES_MEDIA_ALLOW_DIRS";

@@ -172,10 +172,7 @@ pub(super) enum PlatformGitEntry {
 pub(super) fn open_verified_chain(
     abs_path: &Path,
 ) -> Result<Vec<AnchoredDirHandle>, AdmissionError> {
-    let root_fd = open_dir_nofollow(Path::new("/"))?;
-    // SAFETY: root_fd is a newly opened valid directory descriptor.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let mut chain = vec![AnchoredDirHandle(unsafe { OwnedFd::from_raw_fd(root_fd) })];
+    let mut segments = Vec::new();
     for comp in abs_path.components() {
         match comp {
             Component::RootDir | Component::CurDir => {}
@@ -183,10 +180,7 @@ pub(super) fn open_verified_chain(
                 let seg = os
                     .to_str()
                     .ok_or_else(|| AdmissionError::UnsafeFile("non-UTF-8 path component".into()))?;
-                let next_fd = openat_dir_nofollow(chain.last().unwrap().0.as_raw_fd(), seg)?;
-                // SAFETY: next_fd is a newly opened valid directory descriptor.
-                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                chain.push(AnchoredDirHandle(unsafe { OwnedFd::from_raw_fd(next_fd) }));
+                segments.push(seg);
             }
             Component::ParentDir | Component::Prefix(_) => {
                 return Err(AdmissionError::UnsafeFile(
@@ -195,7 +189,102 @@ pub(super) fn open_verified_chain(
             }
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        if segments.is_empty() {
+            return Err(AdmissionError::UnsafeFile(
+                "cannot anchor the Android filesystem root".into(),
+            ));
+        }
+        open_chain_from_leaf(abs_path)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let root_fd = open_dir_nofollow(Path::new("/"))?;
+        // SAFETY: root_fd is a newly opened valid directory descriptor.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let mut chain = vec![AnchoredDirHandle(unsafe { OwnedFd::from_raw_fd(root_fd) })];
+        for seg in segments {
+            let next_fd = openat_dir_nofollow(chain.last().unwrap().0.as_raw_fd(), seg)?;
+            // SAFETY: next_fd is a newly opened valid directory descriptor.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            chain.push(AnchoredDirHandle(unsafe { OwnedFd::from_raw_fd(next_fd) }));
+        }
+        Ok(chain)
+    }
+}
+
+/// Android SELinux denies opening `/`, so walk upward from the target with
+/// `openat("..")`. The chain starts at the highest ancestor the app may open.
+#[cfg(any(target_os = "android", test))]
+fn open_chain_from_leaf(abs_path: &Path) -> Result<Vec<AnchoredDirHandle>, AdmissionError> {
+    let target_fd = open_dir_nofollow(abs_path)?;
+    // SAFETY: target_fd is a newly opened valid directory descriptor.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let mut chain = vec![AnchoredDirHandle(unsafe {
+        OwnedFd::from_raw_fd(target_fd)
+    })];
+    loop {
+        let current_fd = chain.last().expect("chain is non-empty").0.as_raw_fd();
+        // SAFETY: current_fd is an open directory descriptor and c".." is NUL-terminated.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let parent_fd = unsafe {
+            libc::openat(
+                current_fd,
+                c"..".as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if parent_fd < 0 {
+            break;
+        }
+        match same_directory_inode(current_fd, parent_fd) {
+            Ok(true) => {
+                // SAFETY: parent_fd is a newly opened descriptor owned here.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+                unsafe { libc::close(parent_fd) };
+                break;
+            }
+            Ok(false) => {
+                // SAFETY: parent_fd is a newly opened valid directory descriptor.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+                chain.push(AnchoredDirHandle(unsafe {
+                    OwnedFd::from_raw_fd(parent_fd)
+                }));
+            }
+            Err(err) => {
+                // SAFETY: parent_fd is a newly opened descriptor owned here.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+                unsafe { libc::close(parent_fd) };
+                return Err(err);
+            }
+        }
+    }
+    chain.reverse();
     Ok(chain)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn same_directory_inode(a: libc::c_int, b: libc::c_int) -> Result<bool, AdmissionError> {
+    let mut stat_a = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    let mut stat_b = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: fstat writes into the provided stat buffer for an open fd.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { libc::fstat(a, stat_a.as_mut_ptr()) } != 0 {
+        return Err(AdmissionError::Io(
+            std::io::Error::last_os_error().to_string(),
+        ));
+    }
+    // SAFETY: fstat writes into the provided stat buffer for an open fd.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { libc::fstat(b, stat_b.as_mut_ptr()) } != 0 {
+        return Err(AdmissionError::Io(
+            std::io::Error::last_os_error().to_string(),
+        ));
+    }
+    // SAFETY: both fstat calls succeeded and initialized their stat structs.
+    let (stat_a, stat_b) = unsafe { (stat_a.assume_init(), stat_b.assume_init()) };
+    Ok(stat_a.st_dev == stat_b.st_dev && stat_a.st_ino == stat_b.st_ino)
 }
 
 impl AnchoredDirHandle {
@@ -455,6 +544,27 @@ fn walk_dir_fd(
 #[cfg(test)]
 #[path = "admission_fs_unix_tests.rs"]
 mod unix_error_path_tests;
+
+#[cfg(test)]
+mod android_fallback_chain_tests {
+    use super::*;
+
+    #[test]
+    fn open_chain_from_leaf_anchors_at_the_target_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("probe.txt"), b"ok").unwrap();
+        let chain = open_chain_from_leaf(&nested).unwrap();
+        assert!(chain.len() >= 2);
+        let bytes = chain
+            .last()
+            .unwrap()
+            .read_regular_file("probe.txt", 16)
+            .unwrap();
+        assert_eq!(bytes, b"ok");
+    }
+}
 
 #[cfg(test)]
 mod git_stat_errno_tests {

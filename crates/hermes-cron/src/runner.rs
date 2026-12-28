@@ -68,9 +68,18 @@ static CRON_PROMPT_BLOCK_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLo
 });
 
 const DEFAULT_SCRIPT_TIMEOUT_SECS: u64 = 120;
-/// Runs inline scripts and `.sh`/`.bash` files when no shell is configured,
-/// except on Windows, which has no such file.
+/// Runs inline scripts and `.sh`/`.bash` files when no shell is configured.
+/// Android has no `/bin/bash`; Termux provides `bash` on PATH.
+#[cfg(all(not(windows), not(target_os = "android")))]
 const DEFAULT_SCRIPT_SHELL: &str = "/bin/bash";
+/// Android has no `/bin/bash`; Termux provides `bash` on PATH.
+#[cfg(target_os = "android")]
+const DEFAULT_SCRIPT_SHELL: &str = "bash";
+/// Windows has no `/bin/bash`, and it searches its system folder before PATH,
+/// where WSL can install a `bash.exe`; so take `sh` from PATH (Git for Windows
+/// or MSYS2), as the local terminal backend does.
+#[cfg(windows)]
+const DEFAULT_SCRIPT_SHELL: &str = "sh";
 const MAX_SCRIPT_OUTPUT_CHARS: usize = 64_000;
 /// A program that runs Python and the arguments that go before the script.
 type Python = (&'static str, &'static [&'static str]);

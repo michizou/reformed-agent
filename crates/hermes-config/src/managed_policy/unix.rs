@@ -2,6 +2,7 @@
 // See LICENSE and NOTICE for copyright notices and Reformed Agent attribution.
 
 //! Unix (Linux/macOS) handle-bound `openat` managed policy trust verification.
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::ffi::{CString, OsStr};
 use std::fs::File;
@@ -75,45 +76,53 @@ pub(super) fn verify_and_read_unix(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Option<Vec<u8>>, ManagedPolicyError> {
-    if !path.is_absolute() {
-        return Err(ManagedPolicyError::UntrustedLocation(
-            "managed policy path must be absolute".into(),
-        ));
+    #[cfg(target_os = "android")]
+    {
+        let _ = (path, max_bytes);
+        return Ok(None);
     }
-    let mut segments: Vec<&OsStr> = Vec::new();
-    for comp in path.components() {
-        match comp {
-            Component::RootDir => {}
-            Component::Normal(seg) => segments.push(seg),
-            _ => {
-                return Err(ManagedPolicyError::UntrustedLocation(
-                    "managed policy path contains traversal components".into(),
-                ));
+    #[cfg(not(target_os = "android"))]
+    {
+        if !path.is_absolute() {
+            return Err(ManagedPolicyError::UntrustedLocation(
+                "managed policy path must be absolute".into(),
+            ));
+        }
+        let mut segments: Vec<&OsStr> = Vec::new();
+        for comp in path.components() {
+            match comp {
+                Component::RootDir => {}
+                Component::Normal(seg) => segments.push(seg),
+                _ => {
+                    return Err(ManagedPolicyError::UntrustedLocation(
+                        "managed policy path contains traversal components".into(),
+                    ));
+                }
             }
         }
-    }
-    let Some((leaf, parents)) = segments.split_last() else {
-        return Err(ManagedPolicyError::UntrustedLocation(
-            "managed policy path has no filename".into(),
-        ));
-    };
+        let Some((leaf, parents)) = segments.split_last() else {
+            return Err(ManagedPolicyError::UntrustedLocation(
+                "managed policy path has no filename".into(),
+            ));
+        };
 
-    let mut dir_fd = open_root_dir()?;
-    verify_dir_fd(&dir_fd, "/")?;
+        let mut dir_fd = open_root_dir()?;
+        verify_dir_fd(&dir_fd, "/")?;
 
-    for seg in parents {
-        let label = seg.to_string_lossy();
-        let Some(next_fd) = open_child_dir(&dir_fd, seg, &label)? else {
+        for seg in parents {
+            let label = seg.to_string_lossy();
+            let Some(next_fd) = open_child_dir(&dir_fd, seg, &label)? else {
+                return Ok(None);
+            };
+            verify_dir_fd(&next_fd, &label)?;
+            dir_fd = next_fd;
+        }
+
+        let Some(file) = open_leaf_file(&dir_fd, leaf)? else {
             return Ok(None);
         };
-        verify_dir_fd(&next_fd, &label)?;
-        dir_fd = next_fd;
+        verify_opened_handle_and_read(file, max_bytes).map(Some)
     }
-
-    let Some(file) = open_leaf_file(&dir_fd, leaf)? else {
-        return Ok(None);
-    };
-    verify_opened_handle_and_read(file, max_bytes).map(Some)
 }
 
 fn cstring_segment(seg: &OsStr) -> Result<CString, ManagedPolicyError> {
