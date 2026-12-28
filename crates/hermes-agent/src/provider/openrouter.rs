@@ -447,6 +447,9 @@ fn parse_sse_chunk(json: &Value) -> Option<StreamChunk> {
         .and_then(|c| c.as_str())
         .map(|s| s.to_string());
 
+    let thinking = delta_obj.and_then(crate::reasoning::parse_reasoning);
+    let extra = thinking.map(|text| serde_json::json!({ "thinking": text }));
+
     let tool_calls = delta_obj
         .and_then(|d| d.get("tool_calls"))
         .and_then(|tc| tc.as_array())
@@ -474,11 +477,11 @@ fn parse_sse_chunk(json: &Value) -> Option<StreamChunk> {
                 .collect::<Vec<_>>()
         });
 
-    let delta = if content.is_some() || tool_calls.is_some() {
+    let delta = if content.is_some() || tool_calls.is_some() || extra.is_some() {
         Some(StreamDelta {
             content,
             tool_calls,
-            extra: None,
+            extra,
         })
     } else {
         None
@@ -668,4 +671,55 @@ fn summarize_openai_response_shape(json: &Value) -> String {
         parts.push(format!("keys={}", truncate_chars(&keys, 240)));
     }
     parts.join("; ")
+}
+
+#[cfg(test)]
+mod sse_chunk_reasoning_tests {
+    use super::parse_sse_chunk;
+    use serde_json::json;
+
+    #[test]
+    fn sse_chunk_keeps_reasoning_content_with_content() {
+        let chunk = parse_sse_chunk(&json!({
+            "choices": [{
+                "delta": {
+                    "content": "answer",
+                    "reasoning_content": "step by step",
+                },
+                "finish_reason": null
+            }]
+        }))
+        .expect("chunk");
+        let delta = chunk.delta.expect("delta");
+        assert_eq!(delta.content.as_deref(), Some("answer"));
+        assert_eq!(
+            delta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get("thinking"))
+                .and_then(|v| v.as_str()),
+            Some("step by step")
+        );
+    }
+
+    #[test]
+    fn sse_chunk_maps_reasoning_alias_and_details() {
+        for delta in [
+            json!({ "reasoning": "alias thought" }),
+            json!({ "reasoning_details": [{ "text": "detail thought" }] }),
+        ] {
+            let chunk = parse_sse_chunk(&json!({
+                "choices": [{ "delta": delta, "finish_reason": null }]
+            }))
+            .expect("chunk");
+            let delta = chunk.delta.expect("delta");
+            let thinking = delta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get("thinking"))
+                .and_then(|v| v.as_str())
+                .expect("thinking");
+            assert!(thinking.contains("thought"));
+        }
+    }
 }

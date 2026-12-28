@@ -2,6 +2,25 @@
 // TuiState — holds the mutable state of the TUI between frames
 // ---------------------------------------------------------------------------
 
+/// One live transcript entry shown in the main conversation while a turn runs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LiveTranscriptEntry {
+    /// Streamed reasoning text.
+    Thinking(String),
+    /// Streamed assistant answer text.
+    Text(String),
+    /// A tool call started.
+    ToolStart {
+        tool: String,
+        args_preview: String,
+    },
+    /// A tool call completed with its result excerpt.
+    ToolComplete {
+        tool: String,
+        result_preview: String,
+    },
+}
+
 /// Mutable state for the TUI rendering loop.
 pub struct TuiState {
     /// Current input mode.
@@ -22,6 +41,8 @@ pub struct TuiState {
     pub processing: bool,
     /// Buffer for streaming agent output.
     pub stream_buffer: String,
+    /// Chronological live transcript entries (thinking, text, tool events).
+    pub live_transcript: Vec<LiveTranscriptEntry>,
     /// Whether post-response deltas are currently muted.
     pub stream_muted: bool,
     /// Whether the next visible token should be prefixed by a paragraph break.
@@ -154,6 +175,7 @@ impl Default for TuiState {
             auto_follow_transcript: true,
             processing: false,
             stream_buffer: String::new(),
+            live_transcript: Vec::new(),
             stream_muted: false,
             stream_needs_break: false,
             status_message: String::new(),
@@ -235,6 +257,56 @@ impl TuiState {
         }
     }
 
+    fn append_live_reasoning(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        if let Some(LiveTranscriptEntry::Thinking(text)) = self.live_transcript.last_mut() {
+            text.push_str(chunk);
+        } else {
+            self.live_transcript
+                .push(LiveTranscriptEntry::Thinking(chunk.to_string()));
+        }
+        if self.auto_follow_transcript {
+            self.scroll_offset = 0;
+        }
+    }
+
+    fn append_live_text(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        if let Some(LiveTranscriptEntry::Text(text)) = self.live_transcript.last_mut() {
+            text.push_str(chunk);
+        } else {
+            self.live_transcript
+                .push(LiveTranscriptEntry::Text(chunk.to_string()));
+        }
+        if self.auto_follow_transcript {
+            self.scroll_offset = 0;
+        }
+    }
+
+    fn record_live_tool_start(&mut self, tool: &str, args_preview: &str) {
+        self.live_transcript.push(LiveTranscriptEntry::ToolStart {
+            tool: tool.to_string(),
+            args_preview: args_preview.to_string(),
+        });
+        if self.auto_follow_transcript {
+            self.scroll_offset = 0;
+        }
+    }
+
+    fn record_live_tool_complete(&mut self, tool: &str, result_preview: &str) {
+        self.live_transcript.push(LiveTranscriptEntry::ToolComplete {
+            tool: tool.to_string(),
+            result_preview: result_preview.to_string(),
+        });
+        if self.auto_follow_transcript {
+            self.scroll_offset = 0;
+        }
+    }
+
     fn append_live_thinking(&mut self, chunk: &str) {
         let chunk = chunk.trim();
         if chunk.is_empty() {
@@ -274,6 +346,7 @@ impl TuiState {
         self.processing_degraded = false;
         self.degraded_notes.clear();
         self.stream_buffer.clear();
+        self.live_transcript.clear();
         self.stream_muted = false;
         self.stream_needs_break = false;
         self.active_tools.clear();

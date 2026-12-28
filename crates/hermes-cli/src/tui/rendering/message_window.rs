@@ -26,7 +26,11 @@ fn render_messages(
         height: inner.height,
     };
     let transcript = app.transcript_messages();
-    if transcript.is_empty() && !state.processing && state.stream_buffer.is_empty() {
+    if transcript.is_empty()
+        && !state.processing
+        && state.stream_buffer.is_empty()
+        && state.live_transcript.is_empty()
+    {
         if let Some((art, cross_width, cross_height)) =
             crate::banner::reformed_cross_for(inner.width, inner.height)
         {
@@ -52,6 +56,7 @@ fn render_messages(
         let cache = &state.transcript_cache;
         let can_incremental_append = !cache.had_streaming
             && state.stream_buffer.is_empty()
+            && state.live_transcript.is_empty()
             && cache.width == wrap_width
             && cache.total_messages > 0
             && transcript.len() > cache.total_messages
@@ -138,7 +143,8 @@ fn render_messages(
                 message_fingerprints,
                 show_timestamps: state.show_timestamps,
                 view_density: state.view_density,
-                had_streaming: !state.stream_buffer.is_empty(),
+                had_streaming: !state.stream_buffer.is_empty()
+                    || !state.live_transcript.is_empty(),
                 lines: new_lines,
             };
         }

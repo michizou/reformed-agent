@@ -227,7 +227,10 @@ fn streaming_tracks_tools_thinking_phases_fallbacks_and_usage() {
         }),
     );
     assert!(state.live_thinking.contains("First thought."));
-    assert!(state.live_thinking.contains("Second thought."));
+    assert_eq!(
+        state.live_transcript.last(),
+        Some(&LiveTranscriptEntry::Thinking("Second thought.".to_string()))
+    );
 
     for index in 0..6 {
         send(
@@ -297,4 +300,112 @@ fn streaming_tracks_tools_thinking_phases_fallbacks_and_usage() {
     assert!(state
         .live_thinking
         .contains("MoA reference reference: Reference without a label."));
+}
+
+#[test]
+fn streaming_renders_reasoning_tools_and_text_in_main_transcript() {
+    if !crate::isolated_test_profile::enter(
+        "tui::tests::streaming_renders_reasoning_tools_and_text_in_main_transcript",
+    ) {
+        return;
+    }
+    let mut app = build_test_app(&hermes_config::hermes_home());
+    let mut state = TuiState {
+        processing: true,
+        ..TuiState::default()
+    };
+    let send = |app: &mut App, state: &mut TuiState, event| {
+        assert!(process_stream_lane_event(app, state, event));
+    };
+    send(
+        &mut app,
+        &mut state,
+        stream_chunk_event(
+            None,
+            serde_json::json!({"thinking": "plan the lookup"}),
+            None,
+        ),
+    );
+    send(
+        &mut app,
+        &mut state,
+        stream_chunk_event(Some("checking notes"), serde_json::Value::Null, None),
+    );
+    send(
+        &mut app,
+        &mut state,
+        stream_chunk_event(
+            None,
+            serde_json::json!({
+                "ui_event": "tool_start",
+                "tool": "fixture_read",
+                "args_preview": "notes.md",
+                "args_excerpt": "{\"path\":\"notes.md\"}",
+            }),
+            None,
+        ),
+    );
+    send(
+        &mut app,
+        &mut state,
+        stream_chunk_event(
+            None,
+            serde_json::json!({
+                "ui_event": "tool_complete",
+                "tool": "fixture_read",
+                "result_preview": "Read docs/notes.md",
+                "result_excerpt": "line one\nline two",
+            }),
+            None,
+        ),
+    );
+    send(
+        &mut app,
+        &mut state,
+        stream_chunk_event(Some("final answer"), serde_json::Value::Null, None),
+    );
+
+    assert_eq!(
+        state.live_transcript,
+        vec![
+            LiveTranscriptEntry::Thinking("plan the lookup".to_string()),
+            LiveTranscriptEntry::Text("checking notes".to_string()),
+            LiveTranscriptEntry::ToolStart {
+                tool: "fixture_read".to_string(),
+                args_preview: "{\"path\":\"notes.md\"}".to_string(),
+            },
+            LiveTranscriptEntry::ToolComplete {
+                tool: "fixture_read".to_string(),
+                result_preview: "line one\nline two".to_string(),
+            },
+            LiveTranscriptEntry::Text("final answer".to_string()),
+        ]
+    );
+
+    let theme = Theme::default_theme();
+    let colors = theme.colors.to_ratatui_colors();
+    let styles = theme.resolved_styles();
+    let rendered = build_transcript_lines(&[], &mut state, &styles, &colors, 80)
+        .iter()
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "REFORMED (streaming)",
+        "reasoning",
+        "plan the lookup",
+        "checking notes",
+        "fixture_read",
+        "notes.md",
+        "line one",
+        "line two",
+        "final answer",
+    ] {
+        assert!(rendered.contains(expected), "missing {expected}: {rendered}");
+    }
+
+    state.awaiting_run_complete = false;
+    assert!(process_stream_lane_event(&mut app, &mut state, Event::AgentDone));
+    assert!(state.live_transcript.is_empty());
+    assert!(state.stream_buffer.is_empty());
 }
