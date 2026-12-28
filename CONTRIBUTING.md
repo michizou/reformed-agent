@@ -63,11 +63,13 @@ The parity gates compare against the upstream revision recorded in `docs/parity/
 
 If your change touches parity governance artifacts, regenerate and commit the affected files under `docs/parity/`.
 
-## Parallel checks on a final draft
+## Parallel checks on drafts
 
-Add `<!-- ci:parallel -->` to the pull request description before opening a draft or pushing its final commit. For Rust changes in this repository, Arm Linux, Windows and macOS tests, gateway tests, mutation tests and the 6 target builds can then run alongside x86 Linux. Editing the description alone does not start a run. Forks and unmarked drafts keep the usual schedule.
+When a draft from this repository changes Rust files under `crates/`, Sonar normally measures Linux coverage in 2 parallel jobs. Both must pass before CI joins their reports. Forks and changes to the coverage scripts, Sonar reader or desktop WebView keep the single job.
 
-Keep the marker in place and wait for the draft jobs to pass before marking the pull request ready. CI checks the pull request number, base, head, merge tree, completed jobs and coverage files. It runs the checks again if the evidence is missing or has changed. Mutation tests also require the same workflow, installer and diff, with a passing result for each planned shard. Codecov uploads run on Ready.
+To start platform checks and mutation tests early, add `<!-- ci:parallel -->` to the pull request description before opening a draft or pushing its final commit. On branches in this repository, Arm Linux, Windows and macOS tests, gateway tests and the 6 target builds can then run alongside x86-64 Linux. Editing the description alone does not start a run.
+
+Keep the marker in place and wait for the draft jobs to pass before marking the pull request ready. CI verifies the pull request number, base, head, merge tree, completed jobs and coverage files. Missing or changed evidence triggers fresh checks. Mutation tests also require the same workflow, installer and diff, with a pass for every planned shard. Ready uploads the platform coverage to Codecov.
 
 ## Mutation testing
 
