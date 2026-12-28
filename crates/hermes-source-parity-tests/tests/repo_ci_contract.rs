@@ -430,7 +430,7 @@ fn joined_coverage_halves_keep_every_line_and_refuse_a_cut_off_report() {
     }
 }
 
-/// CI measures a pull request with each half, and SonarCloud's draft job with the whole suite.
+/// Both CI and SonarCloud can measure slices. A serial run must still cover the whole suite.
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_coverage_runs_the_given_slice_or_every_test() {
