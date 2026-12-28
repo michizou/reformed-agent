@@ -105,6 +105,12 @@ fn clear_errno() {
     unsafe {
         *libc::__errno_location() = 0;
     }
+    #[cfg(target_os = "android")]
+    // SAFETY: bionic's `__errno` returns the thread-local errno pointer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        *libc::__errno() = 0;
+    }
     #[cfg(target_os = "macos")]
     // SAFETY: `__error` returns the thread-local errno pointer on macOS.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage

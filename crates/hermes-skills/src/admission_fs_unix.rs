@@ -21,11 +21,18 @@ impl Drop for DirGuard {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn reset_errno() {
     // SAFETY: __errno_location returns the thread-local errno pointer.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe { *libc::__errno_location() = 0 };
+}
+
+#[cfg(target_os = "android")]
+fn reset_errno() {
+    // SAFETY: bionic's __errno returns the thread-local errno pointer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { *libc::__errno() = 0 };
 }
 
 #[cfg(any(

@@ -206,11 +206,14 @@ aes-gcm = "0.10"
 rand = "0.10.1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 shlex = "1.3.0"
-arboard = "3.4"
 unicode-width = "0.1"
 tempfile = "3"
 toml = "0.8"
 rusqlite = { workspace = true, features = ["backup"] }
+
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = "3.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

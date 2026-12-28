@@ -1,3 +1,41 @@
+#[cfg(target_os = "android")]
+mod arboard {
+    use std::fmt;
+
+    #[derive(Debug)]
+    pub enum Error {
+        ClipboardNotSupported,
+    }
+
+    impl fmt::Display for Error {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                Error::ClipboardNotSupported => {
+                    write!(f, "clipboard is not supported on Android")
+                }
+            }
+        }
+    }
+
+    impl std::error::Error for Error {}
+
+    pub struct Clipboard;
+
+    impl Clipboard {
+        pub fn new() -> Result<Self, Error> {
+            Err(Error::ClipboardNotSupported)
+        }
+
+        pub fn get_text(&mut self) -> Result<String, Error> {
+            Err(Error::ClipboardNotSupported)
+        }
+
+        pub fn set_text(&mut self, _text: String) -> Result<(), Error> {
+            Err(Error::ClipboardNotSupported)
+        }
+    }
+}
+
 fn handle_session_compat_command(
     app: &mut App,
     cmd: &str,
