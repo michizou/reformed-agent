@@ -1118,6 +1118,13 @@ impl AgentLoop {
                     }
                     Err(err) => {
                         if is_response_failed(&err) {
+                            // A tool call that the failure cut off never ran: the turn loop asks
+                            // for it again, as for any other cut-off call.
+                            if deltas_were_sent && !tool_calls.is_empty() {
+                                tracing::warn!("{err}; asking again for the unfinished tool call");
+                                finish_reason = Some("length".to_string());
+                                break;
+                            }
                             self.settle_rejected_budget(&err)?;
                             // Text already shown is not asked for again.
                             if deltas_were_sent {

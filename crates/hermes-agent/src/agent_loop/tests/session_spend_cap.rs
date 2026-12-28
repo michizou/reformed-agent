@@ -446,11 +446,9 @@ async fn a_response_that_fails_before_any_text_is_retried_without_streaming() {
 
 #[tokio::test]
 async fn a_response_that_fails_after_text_is_reported_and_not_sent_again() {
-    // The error reads like a dropped connection during a tool call, which is otherwise resent.
+    // The error reads like a dropped connection, which is otherwise resent.
     let failed_stream = concat!(
         "event: response.output_text.delta\ndata: {\"delta\":\"Partial answer\"}\n\n",
-        "event: response.function_call_arguments.delta\n",
-        "data: {\"call_id\":\"call-1\",\"name\":\"fixture_tool\",\"delta\":\"{\"}\n\n",
         "event: response.failed\n",
         "data: {\"response\":{\"error\":{\"message\":\"upstream timeout\"}}}\n\n",
     );
@@ -462,5 +460,26 @@ async fn a_response_that_fails_after_text_is_reported_and_not_sent_again() {
     );
     assert_eq!(shown, "Partial answer");
     assert_eq!(models, ["gpt-5.5"]);
+    assert_budget_is_settled(home.path());
+}
+
+#[tokio::test]
+async fn a_tool_call_cut_off_by_a_failed_response_is_asked_for_again() {
+    let failed_stream = concat!(
+        "event: response.output_text.delta\ndata: {\"delta\":\"Checking. \"}\n\n",
+        "event: response.function_call_arguments.delta\n",
+        "data: {\"call_id\":\"call-1\",\"name\":\"fixture_tool\",\"delta\":\"{}\"}\n\n",
+        "event: response.failed\n",
+        "data: {\"response\":{\"error\":{\"code\":\"server_error\"}}}\n\n",
+    );
+    let done = "event: response.output_text.delta\ndata: {\"delta\":\"done\"}\n\n";
+    let home = tempfile::tempdir().unwrap();
+    let (result, shown, models) =
+        codex_turn(home.path(), Some(0.05), 1, &[failed_stream, done]).await;
+    let messages = result.unwrap().messages;
+    assert_eq!(messages.last().unwrap().content.as_deref(), Some("done"));
+    assert!(messages.iter().all(|m| m.role != MessageRole::Tool));
+    assert_eq!(shown, "Checking. done");
+    assert_eq!(models, ["gpt-5.5", "gpt-5.5"]);
     assert_budget_is_settled(home.path());
 }

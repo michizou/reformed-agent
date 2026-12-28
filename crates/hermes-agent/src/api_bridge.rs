@@ -668,6 +668,10 @@ impl LlmProvider for CodexProvider {
             .json()
             .await
             .map_err(|e| AgentError::LlmApi(format!("Failed to parse response: {e}")))?;
+        if resp_json["status"] == "failed" {
+            let event = serde_json::json!({ "response": resp_json });
+            return Err(response_failed_error(&event, &api_key));
+        }
 
         Self::parse_response(&resp_json)
     }

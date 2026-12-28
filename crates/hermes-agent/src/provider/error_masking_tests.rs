@@ -91,3 +91,26 @@ async fn codex_stream_response_failed_masks_the_key_the_request_sent() {
         r#"LLM API error: response failed: {"message":"Bad key *** here"}"#
     );
 }
+
+/// A completion that the server marks as failed is an error, not an empty reply.
+#[tokio::test]
+async fn codex_failed_completion_masks_the_key_the_request_sent() {
+    let key = "made-up-plover-5150";
+    let server = MockServer::start().await;
+    let body = serde_json::json!({
+        "status": "failed",
+        "error": {"message": format!("Bad key {key} here")},
+        "instructions": "echoed prompt",
+        "output": [],
+    });
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let provider = CodexProvider::new(key).with_base_url(server.uri());
+    let err = send_completion(&provider, "hi").await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        r#"LLM API error: response failed: {"message":"Bad key *** here"}"#
+    );
+}
