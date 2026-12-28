@@ -131,6 +131,13 @@ pub fn browser_open_command(url: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new("open");
     #[cfg(target_os = "linux")]
     let mut cmd = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "android")]
+    let cmd = {
+        let mut c = std::process::Command::new("am");
+        c.args(["start", "-a", "android.intent.action.VIEW", "-d"]);
+        c.arg(url);
+        c
+    };
     #[cfg(target_os = "windows")]
     let cmd = {
         use std::os::windows::process::CommandExt;

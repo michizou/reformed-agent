@@ -76,8 +76,17 @@ pub fn default_managed_policy_path() -> Result<PathBuf, ManagedPolicyError> {
 
 /// Loads and validates the machine-level managed policy from the default OS path.
 pub fn load_managed_policy() -> Result<Option<ManagedPolicy>, ManagedPolicyError> {
-    let path = default_managed_policy_path()?;
-    load_managed_policy_with(&path, &SystemPolicyFs)
+    // Android has no OS-managed policy location: SELinux denies opening `/`
+    // for reading, and `/etc` is a symlink to `/system/etc`. Treat as absent.
+    #[cfg(target_os = "android")]
+    {
+        Ok(None)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = default_managed_policy_path()?;
+        load_managed_policy_with(&path, &SystemPolicyFs)
+    }
 }
 
 /// Loads and validates a managed policy from `path` using `fs`.
