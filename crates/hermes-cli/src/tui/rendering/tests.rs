@@ -244,13 +244,12 @@ fn a_frame_shows_a_waiting_approval_so_that_it_can_be_answered() {
     );
     state.approvals.push(request);
     let mut tab = tab_status::TabStatus::new(std::io::stdout(), |_| None);
-    draw_frame_now(&mut Tui::for_test(), &mut tab, &app, &mut state).unwrap();
-    // No key counts until the prompt has been drawn.
-    let mut now = Instant::now();
+    // No key counts until the prompt, and then the choice, has been shown.
     for code in [KeyCode::Tab, KeyCode::Enter] {
-        now += Duration::from_secs(1);
+        draw_frame_now(&mut Tui::for_test(), &mut tab, &app, &mut state).unwrap();
+        let read_at = Instant::now() + Duration::from_secs(1);
         let key = KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-        approval_prompt::intercept(TerminalEvent::Key(key), &mut state, now);
+        approval_prompt::intercept(TerminalEvent::Key(key), &mut state, read_at);
     }
     assert_eq!(answered.try_recv(), Ok(true));
 }

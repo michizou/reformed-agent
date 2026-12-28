@@ -38,12 +38,13 @@ impl Screen {
         self.ask(json!({ "command": command }))
     }
 
-    /// Draws a frame and returns its rows.
+    /// Draws a frame, which reaches the screen at once, and returns its rows.
     fn draw(&mut self) -> Vec<String> {
         let (state, now) = (&mut self.state, self.now);
         self.terminal
             .draw(|frame| render(frame, state, &Theme::default_theme(), now))
             .unwrap();
+        state.approvals.shown(now);
         let buffer = self.terminal.backend().buffer();
         buffer
             .content()
@@ -107,6 +108,7 @@ fn enter_refuses_unless_the_user_chooses_to_allow() {
         for key in keys {
             assert_eq!(outcome(&mut answered), "waiting", "{keys:?}");
             screen.press(*key);
+            screen.draw();
         }
         assert_eq!(outcome(&mut answered), expected, "{keys:?}");
         assert_eq!(screen.shows("Refuse"), expected == "waiting", "{keys:?}");
@@ -176,6 +178,7 @@ fn typing_that_goes_on_after_a_pause_does_not_answer() {
         screen.now += REST;
         for key in keys {
             screen.press_after(typing, *key);
+            screen.draw();
         }
         assert_eq!(outcome(&mut answered), "waiting", "{keys:?}");
     }
@@ -190,6 +193,55 @@ fn typing_that_goes_on_after_a_pause_does_not_answer() {
     assert!(screen.shows("▶ Refuse"));
     screen.press(Enter);
     assert_eq!(outcome(&mut answered), "refused");
+}
+
+#[test]
+fn a_key_counts_from_when_it_was_read_not_handled() {
+    // The interface stands still whilst Tab and Enter are pressed close together. It draws and
+    // handles them seconds later, with a pause between.
+    let mut screen = Screen::new(80, 24);
+    let mut answered = screen.ask_command(COMMAND);
+    screen.draw();
+    let shown = screen.now;
+    let read_after = |screen: &mut Screen, pause, code| {
+        screen.now = shown;
+        screen.press_after(pause, code);
+    };
+    read_after(&mut screen, REST, KeyCode::Tab);
+    screen.now = shown + 4 * REST;
+    assert!(screen.shows("▶ Allow once"));
+    read_after(&mut screen, REST + KEY_GAP, KeyCode::Enter);
+    assert_eq!(outcome(&mut answered), "waiting", "pressed close together");
+    // Even a rest between them does not help: the screen still said Refuse when Enter was pressed.
+    read_after(&mut screen, 3 * REST, KeyCode::Enter);
+    assert_eq!(outcome(&mut answered), "waiting", "pressed unseen");
+    assert!(screen.shows("▶ Allow once"));
+
+    // The rest runs from the frame that showed the choice, whatever was read before it.
+    read_after(&mut screen, 5 * REST - MILLI, KeyCode::Enter);
+    assert_eq!(outcome(&mut answered), "waiting", "too soon");
+    read_after(&mut screen, 6 * REST, KeyCode::Enter);
+    assert_eq!(outcome(&mut answered), "allowed");
+}
+
+#[test]
+fn a_key_read_before_the_prompt_was_shown_does_not_start_the_rest() {
+    let mut screen = Screen::new(80, 24);
+    let mut answered = screen.ask_command(COMMAND);
+    let asked = screen.now;
+    screen.now = asked + 2 * REST;
+    screen.draw();
+    for (read_at, allowed) in [
+        (asked, false),
+        (asked + 3 * REST - MILLI, false),
+        (asked + 4 * REST, true),
+    ] {
+        screen.now = read_at;
+        screen.press_after(Duration::ZERO, KeyCode::Tab);
+        let allow = screen.state.approvals.queue[0].allow;
+        assert_eq!(allow, allowed, "{:?}", read_at - asked);
+    }
+    assert_eq!(outcome(&mut answered), "waiting");
 }
 
 #[test]

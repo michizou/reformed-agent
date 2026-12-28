@@ -68,6 +68,21 @@ fn the_key_that_closed_a_prompt_does_not_reach_the_composer() {
 }
 
 #[test]
+fn a_key_read_before_a_prompt_closed_does_not_shorten_the_rest() {
+    let mut screen = closed(Close::Answer(KeyCode::Enter));
+    let closed_at = screen.now;
+    for (read_at, passes) in [
+        (closed_at.checked_sub(REST / 2).unwrap(), false),
+        (closed_at + REST - MILLI, false),
+        (closed_at + 2 * REST, true),
+    ] {
+        screen.now = read_at;
+        let enter = TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(screen.send(enter).is_some(), passes, "{read_at:?}");
+    }
+}
+
+#[test]
 fn typing_and_stopping_work_as_soon_as_a_prompt_closes() {
     let mut screen = closed(Close::Answer(KeyCode::Enter));
     screen.now += REST - MILLI;

@@ -448,13 +448,14 @@ async fn ctrl_c_during_a_slash_command_stops_it_and_keeps_other_input() {
     let stop = InterruptController::new();
     let (sender, mut input) = mpsc::unbounded_channel();
     let key = |code, modifiers| TerminalEvent::Key(KeyEvent::new(code, modifiers));
+    let read_at = Instant::now();
     for event in [
         key(KeyCode::Char('a'), KeyModifiers::NONE),
         key(KeyCode::Char('c'), KeyModifiers::CONTROL),
         TerminalEvent::Paste("b".to_string()),
         key(KeyCode::Char('c'), KeyModifiers::CONTROL),
     ] {
-        assert!(sender.send(event).is_ok());
+        assert!(sender.send((event, read_at)).is_ok());
     }
     let command = async {
         stop.interrupted().await;
@@ -469,18 +470,18 @@ async fn ctrl_c_during_a_slash_command_stops_it_and_keeps_other_input() {
     .await
     .expect("Ctrl+C reaches the command");
     assert_eq!(done, "stopped");
-    assert!(sender.send(key(KeyCode::Char('c'), KeyModifiers::NONE)).is_ok());
+    assert!(sender.send((key(KeyCode::Char('c'), KeyModifiers::NONE), read_at)).is_ok());
     assert!(matches!(
         next_terminal_event(&mut held, &mut input).await,
-        Some(TerminalEvent::Key(KeyEvent { code: KeyCode::Char('a'), .. }))
+        Some((TerminalEvent::Key(KeyEvent { code: KeyCode::Char('a'), .. }), at)) if at == read_at
     ));
     assert!(matches!(
         next_terminal_event(&mut held, &mut input).await,
-        Some(TerminalEvent::Paste(text)) if text == "b"
+        Some((TerminalEvent::Paste(text), _)) if text == "b"
     ));
     assert!(matches!(
         next_terminal_event(&mut held, &mut input).await,
-        Some(TerminalEvent::Key(KeyEvent { code: KeyCode::Char('c'), .. }))
+        Some((TerminalEvent::Key(KeyEvent { code: KeyCode::Char('c'), .. }), _))
     ));
     assert!(held.is_empty());
     assert!(input.try_recv().is_err(), "the second press has done its work");
@@ -489,7 +490,8 @@ async fn ctrl_c_during_a_slash_command_stops_it_and_keeps_other_input() {
     // A press the command never saw was still meant for it.
     for (presses, expected) in [(0, false), (1, true)] {
         for _ in 0..presses {
-            assert!(sender.send(key(KeyCode::Char('c'), KeyModifiers::CONTROL)).is_ok());
+            let ctrl_c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            assert!(sender.send((ctrl_c, read_at)).is_ok());
         }
         let mut stopped_at = None;
         let ready = std::future::ready(());

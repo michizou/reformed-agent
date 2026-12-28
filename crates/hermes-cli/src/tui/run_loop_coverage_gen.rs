@@ -6,7 +6,7 @@ use crossterm::event::{
     Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent,
     MouseEventKind,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The press and release of each key, as Windows reports typed and pasted text.
 fn windows_keys(text: &str) -> Vec<CrosstermEvent> {
@@ -52,13 +52,17 @@ fn lines_pasted_as_keys_become_one_paste() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut seq = vec![key('x'), key('y')].into_iter();
     let mut next_event = |_| seq.next();
+    let started = Instant::now();
     assert!(forward_terminal_events(
         &shutdown,
         &mut next_event,
         None,
         &tx
     ));
-    assert!(matches!(rx.try_recv(), Ok(TerminalEvent::Key(_))));
+    let Ok((TerminalEvent::Key(_), read_at)) = rx.try_recv() else {
+        panic!("the key arrives with the time it was read");
+    };
+    assert!((started..=Instant::now()).contains(&read_at));
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(forward_terminal_events(
         &shutdown,
