@@ -942,7 +942,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Reuse the platform caches so these jobs cannot evict the release builds.
+          shared-key: ${{ runner.os == 'Windows' && 'windows-test' || 'coverage' }}
+          save-if: "false"
       - name: Configure rust-lld linker
         if: runner.os == 'Windows'
         shell: pwsh
@@ -1337,7 +1339,8 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: macos-test
+          save-if: "false"
       - name: Desktop gateway tests
         run: cargo test --locked -p hermes-desktop-gateway
       - name: Desktop gateway clippy
