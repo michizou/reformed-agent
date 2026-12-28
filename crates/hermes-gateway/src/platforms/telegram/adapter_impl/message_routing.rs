@@ -2,7 +2,8 @@
 // See LICENSE and NOTICE for copyright notices and Reformed Agent attribution.
 
 use super::{
-    CallbackQuery, Chat, ChatKind, MessageEntity, TelegramAdapter, TelegramMessage, Update, User,
+    to_telegram_markdown_v2, CallbackQuery, Chat, ChatKind, MessageEntity, TelegramAdapter,
+    TelegramMessage, Update, User,
 };
 
 impl TelegramAdapter {
