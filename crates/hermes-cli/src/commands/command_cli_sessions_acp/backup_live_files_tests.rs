@@ -224,6 +224,15 @@ fn a_link_in_place_of_a_collected_file_is_not_followed() {
     assert!(tar.get_ref().is_empty());
 }
 
+#[test]
+fn a_backup_says_how_many_links_it_left_out() {
+    assert_eq!(links_left_out(0), "");
+    assert_eq!(
+        links_left_out(2),
+        ". 2 link(s) were left out, so what they point to is not in the archive."
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn backup_does_not_descend_into_a_directory_link() {

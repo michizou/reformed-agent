@@ -666,16 +666,20 @@ pub async fn handle_cli_backup(output: Option<String>) -> Result<(), hermes_core
     .await
     .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))?;
 
-    let left_out = if links == 0 {
-        String::new()
-    } else {
-        format!(". {links} link(s) were left out, so what they point to is not in the archive.")
-    };
+    let left_out = links_left_out(links);
     println!("Backup complete: {} ({} KB){left_out}", out, size / 1024);
     if external_count != 0 {
         println!("Included {external_count} memory-provider file(s) stored outside HERMES_HOME.");
     }
     Ok(())
+}
+
+/// What the closing line of a backup adds when links were left out of the archive.
+fn links_left_out(links: usize) -> String {
+    if links == 0 {
+        return String::new();
+    }
+    format!(". {links} link(s) were left out, so what they point to is not in the archive.")
 }
 
 /// Handle `hermes import <path>`.

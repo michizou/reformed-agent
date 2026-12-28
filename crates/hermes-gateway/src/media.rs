@@ -1649,11 +1649,11 @@ mod tests {
             .env(MEDIA_DELIVERY_ALLOW_DIRS_ENV, tmp.path());
         let output = crate::test_child::run_command_bounded(&mut command, "media store child");
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success() && stdout.contains(CHILD_OK),
-            "child exited with {}\nstdout:\n{stdout}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+            "child exited with {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status
         );
     }
 
@@ -1719,9 +1719,7 @@ mod tests {
                 assert_eq!(
                     validate_media_delivery_path_with_policy(&path.to_string_lossy(), &policy),
                     delivered.then(|| std::fs::canonicalize(&path).unwrap()),
-                    "{} with home {}",
-                    path.display(),
-                    active.display()
+                    "{path:?} with home {active:?}"
                 );
             }
         }
