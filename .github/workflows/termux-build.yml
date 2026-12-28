@@ -1,8 +1,9 @@
 name: Termux (Android) and Linux build
 
-# Builds the patched fork for Android/aarch64 (Termux) and Linux x86_64 on
-# GitHub runners. Manual runs upload workflow artifacts; tags `termux-v*` also
-# attach both archives and a combined SHA256SUMS to a GitHub release.
+# Builds the patched fork for Android/aarch64 (Termux), Linux x86_64 and Linux
+# aarch64 on GitHub runners. Manual runs upload workflow artifacts; tags
+# `termux-v*` also attach all archives and a combined SHA256SUMS to a GitHub
+# release.
 on:
   workflow_dispatch:
   push:
@@ -99,9 +100,40 @@ jobs:
             reformed-agent-linux-x86_64.tar.gz
             SHA256SUMS
 
+  build-aarch64-linux:
+    # Native ARM64 runner with the same glibc 2.39 baseline as x86_64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: cargo build --locked --release -p hermes-cli --bin reformed
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist-linux-aarch64
+          cp target/release/reformed dist-linux-aarch64/reformed
+          tar -C dist-linux-aarch64 -czf reformed-agent-linux-aarch64.tar.gz reformed
+          sha256sum reformed-agent-linux-aarch64.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reformed-agent-linux-aarch64
+          path: |
+            reformed-agent-linux-aarch64.tar.gz
+            SHA256SUMS
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/termux-v')
-    needs: [build-aarch64-android, build-x86_64-linux]
+    needs: [build-aarch64-android, build-x86_64-linux, build-aarch64-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Download workflow artifacts
@@ -114,9 +146,11 @@ jobs:
           mkdir -p release
           cp artifacts/reformed-agent-linux-aarch64-termux/reformed-agent-linux-aarch64-termux.tar.gz release/
           cp artifacts/reformed-agent-linux-x86_64/reformed-agent-linux-x86_64.tar.gz release/
+          cp artifacts/reformed-agent-linux-aarch64/reformed-agent-linux-aarch64.tar.gz release/
           (cd release && sha256sum \
             reformed-agent-linux-aarch64-termux.tar.gz \
-            reformed-agent-linux-x86_64.tar.gz > SHA256SUMS)
+            reformed-agent-linux-x86_64.tar.gz \
+            reformed-agent-linux-aarch64.tar.gz > SHA256SUMS)
           cat release/SHA256SUMS
       - name: Publish to GitHub release
         env:
@@ -126,8 +160,9 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "${TAG}" >/dev/null 2>&1 ||
-            gh release create "${TAG}" --title "${TAG}" --notes "Termux (Android aarch64) and Linux (x86_64) builds of Reformed Agent"
+            gh release create "${TAG}" --title "${TAG}" --notes "Termux (Android aarch64) and Linux (x86_64, aarch64) builds of Reformed Agent"
           gh release upload "${TAG}" \
             release/reformed-agent-linux-aarch64-termux.tar.gz \
             release/reformed-agent-linux-x86_64.tar.gz \
+            release/reformed-agent-linux-aarch64.tar.gz \
             release/SHA256SUMS --clobber
