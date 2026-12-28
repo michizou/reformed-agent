@@ -11,20 +11,39 @@ for report in "$@"; do
   fi
 done
 awk -F'[:,]' '
+  function invalid() {
+    printf "::error::Invalid or overflowing LCOV hit count in %s at record %d.\n", FILENAME, FNR > "/dev/stderr"
+    failed = 1
+    exit 1
+  }
+  # A double rounds counts near u64::MAX to 2^64. Add large counts in
+  # decimal parts so both the digits and the carry are exact.
+  function add(a, b,    high, low) {
+    if (b !~ /^[0-9]+$/ || length(b) > 20) invalid()
+    if (length(a) < 16 && length(b) < 16) return sprintf("%.0f", a + b)
+    a = "000000000" a
+    b = "000000000" b
+    low = substr(a, length(a) - 8) + substr(b, length(b) - 8)
+    high = substr(a, 1, length(a) - 9) + substr(b, 1, length(b) - 9) + int(low / 1e9)
+    low %= 1e9
+    if (high > 18446744073 || (high == 18446744073 && low > 709551615)) invalid()
+    return high ? sprintf("%.0f%09d", high, low) : sprintf("%d", low)
+  }
   $1 == "SF" {
     file = $0
     if (!(file in last)) { files[++count] = file; last[file] = 0 }
   }
   $1 == "DA" {
-    hits[file, $2] += $3
+    hits[file, $2] = add(hits[file, $2], $3)
     if ($2 + 0 > last[file]) last[file] = $2 + 0
   }
   END {
+    if (failed) exit 1
     for (i = 1; i <= count; i++) {
       file = files[i]
       print file
       for (line = 1; line <= last[file]; line++)
-        if ((file, line) in hits) printf "DA:%d,%.0f\n", line, hits[file, line]
+        if ((file, line) in hits) printf "DA:%d,%s\n", line, hits[file, line]
       print "end_of_record"
     }
   }
