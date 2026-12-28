@@ -68,6 +68,9 @@ fn cleanup_disables_direct_commands_but_never_edits_heredoc_text() {
         "echo \"$((1<<2))\"\n",
         "echo \"(\" \\( # (\n",
         "(\n  cd /\n)\n",
+        "[[ -n ~/.zcompdump(#qN.mh+24) ]]\n",
+        "( # (\n)\n",
+        "(#\n)\n",
     ] {
         let script = format!("{prefix}openclaw start\n");
         assert_eq!(

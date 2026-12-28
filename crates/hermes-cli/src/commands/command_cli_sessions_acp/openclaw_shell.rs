@@ -43,8 +43,12 @@ fn shell_lines(text: &str) -> impl Iterator<Item = (&str, bool, bool)> {
         let mut chars = line.chars();
         let mut word_start = true;
         while let Some(ch) = chars.next() {
+            let tail = chars.as_str();
+            // zsh writes glob flags as `(#i)`: that `#` starts no comment.
+            let glob_flag = line[..line.len() - tail.len()].ends_with("(#")
+                && tail.starts_with(|next: char| !next.is_whitespace());
             match ch {
-                '#' if word_start && quote.is_none() => break,
+                '#' if word_start && quote.is_none() && !glob_flag => break,
                 // A command substitution in double quotes can hold a here-document too.
                 '<' if chars.as_str().starts_with('<')
                     && (quote.is_none()
