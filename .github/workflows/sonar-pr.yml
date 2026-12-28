@@ -14,13 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Only final drafts opt into a second Linux runner. Keep the original single
-  # job for old heads, changed helpers and PRs with additional coverage inputs.
+  # Older drafts may lack the scripts that split the tests and join the reports.
   plan:
     if: >-
       github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.id == github.event.repository.id &&
-      contains(github.event.pull_request.body, '<!-- ci:parallel -->')
+      github.event.pull_request.head.repo.id == github.event.repository.id
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
