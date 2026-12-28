@@ -27,7 +27,11 @@ fn push_block(lines: &mut Vec<String>, header: &str, value: &serde_json::Value) 
 }
 
 fn sanitize_tool_line(raw: &str) -> String {
-    let sanitized = sanitize_line_to_default_language_ascii(raw, false).unwrap_or_default();
+    let sanitized = if strict_default_language_output_enabled() {
+        sanitize_line_to_default_language_ascii(raw, false).unwrap_or_default()
+    } else {
+        raw.to_string()
+    };
     truncate_chars(&sanitized, max_tool_output_line_chars())
 }
 
