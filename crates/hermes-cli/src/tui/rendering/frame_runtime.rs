@@ -46,7 +46,12 @@ fn max_tool_output_total_chars() -> usize {
 }
 
 fn transcript_wrap_width(viewport_width: u16) -> u16 {
-    viewport_width.clamp(1, TRANSCRIPT_HARD_WRAP_COLS)
+    viewport_width.max(1)
+}
+
+/// Text columns left on a transcript line after its fixed indent prefix.
+fn transcript_text_cols(wrap_width: u16, indent_cols: usize) -> usize {
+    usize::from(wrap_width).saturating_sub(indent_cols).max(1)
 }
 
 fn stream_lane_budget(processing: bool, chunk_count: usize) -> (usize, Duration) {

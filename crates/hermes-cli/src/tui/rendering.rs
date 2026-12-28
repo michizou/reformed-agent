@@ -5,8 +5,6 @@
 // Rendering
 // ---------------------------------------------------------------------------
 
-const TRANSCRIPT_HARD_WRAP_COLS: u16 = 80;
-const TRANSCRIPT_CONTENT_WRAP_COLS: usize = 76;
 const OFFSET_ANCHOR_SEARCH_RADIUS: usize = 1200;
 const DEFAULT_MAX_ASSISTANT_RENDER_LINES: usize = 260;
 const MAX_STREAM_RENDER_LINES: usize = 140;

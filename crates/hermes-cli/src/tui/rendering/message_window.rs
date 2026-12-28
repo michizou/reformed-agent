@@ -83,6 +83,7 @@ fn render_messages(
                     styles,
                     colors,
                     &divider,
+                    wrap_width,
                 );
             }
             state.transcript_cache = TranscriptCache {
@@ -186,10 +187,10 @@ fn render_messages(
 
     if total_visual_rows > viewport_rows {
         let scrollbar_area = Rect {
-            x: content_area.x + content_area.width,
-            y: content_area.y,
+            x: inner.x + inner.width.saturating_sub(1),
+            y: inner.y,
             width: 1,
-            height: content_area.height,
+            height: inner.height,
         };
         let mut scrollbar_state = ScrollbarState::new(total_visual_rows)
             .position(top_visual_row)
