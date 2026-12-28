@@ -218,4 +218,34 @@ for edit in '.name="other"' '.conclusion="cancelled"' '.steps[0].name="Tests"' '
     jq ".jobs[0] |= ($edit)" "$tmp/arm" > "$tmp/jobs"
     check false '' "$edit"
 done
+# A partial restore reports a miss too. Do not overwrite those compiled crates.
+sed -n '/^        id: gateway_fallback$/,/^      - \&gateway_restore$/p' .github/workflows/ci-ready.yml |
+    sed -n '/^        run: |$/,$ {s/^          //p;}' > "$tmp/fallback"
+test -s "$tmp/fallback"
+(
+    cd "$tmp"
+    export GITHUB_ENV="$tmp/env"
+    mkdir -p scripts target/debug/deps
+    cat > scripts/ci-install-build-deps.sh <<'INSTALLER'
+test "$1" = mold && test "$INSTALL" = ok
+INSTALLER
+    fallback() {
+        : > "$GITHUB_OUTPUT"
+        : > "$GITHUB_ENV"
+        RUNNER_OS="$1" INSTALL="$2" bash -eo pipefail fallback
+        [[ $(cat "$GITHUB_OUTPUT") == "$3" ]]
+        if [[ $3 == key=test ]]; then
+            grep -Fxq 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang' "$GITHUB_ENV"
+            grep -Fxq 'RUSTFLAGS=-C link-arg=-fuse-ld=mold' "$GITHUB_ENV"
+        else
+            [[ ! -s $GITHUB_ENV ]]
+        fi
+    }
+    fallback Linux ok key=test
+    fallback Linux failed ''
+    fallback Windows failed key=windows-test
+    fallback macOS failed key=macos-test
+    touch target/debug/deps/libcached.rmeta
+    for os in Linux Windows macOS; do fallback "$os" ok ''; done
+)
 echo 'Platform reuse checks passed'

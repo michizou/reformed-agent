@@ -12,11 +12,21 @@ export PR_NUMBER=42 EVENT_BASE="$BASE_SHA" DESKTOP=true EMPTY=false
 blob=ffffffffeeeeeeeeddddddddccccccccbbbbbbbb
 installer=0000000011111111222222223333333344444444
 export TIP="$HEAD_SHA"
-git() { [[ $* == 'rev-parse --verify HEAD' ]] && echo "$TIP"; }
+git() {
+    case "$*" in
+        'rev-parse --verify HEAD') echo "$TIP" ;;
+        'merge-base --all '*) echo "$BASE_SHA" ;;
+        'rev-parse --verify '*:scripts/ci-install-build-deps.sh) echo "$INSTALLER_BLOB" ;;
+        "cat-file -t $INSTALLER_BLOB") echo blob ;;
+        *) return 1 ;;
+    esac
+}
 gh() {
     case "$*" in
         "api repos/$GITHUB_REPOSITORY/actions/workflows/mutants.yml/runs?event=pull_request&head_sha=$HEAD_SHA&status=success&per_page=10") echo "$RUNS" ;;
         "api repos/$GITHUB_REPOSITORY/actions/runs/99/jobs?per_page=100") echo "$JOBS" ;;
+        "api repos/$GITHUB_REPOSITORY/contents/.github/workflows/mutants.yml?ref="*" --jq .sha") echo "$blob" ;;
+        "api repos/$GITHUB_REPOSITORY/actions/workflows/mutants.yml/runs?event=workflow_dispatch&status=success&per_page=100") echo "$MANUAL" ;;
         *) exit 1 ;;
     esac
 }
@@ -74,6 +84,37 @@ done
 desktop_only=$(jq -c --arg stamp "Verified draft $PR_NUMBER-$BASE_SHA-$HEAD_SHA-$blob-$installer-true-true 0" \
     '.jobs |= .[:3] | .total_count=3 | .jobs[0].steps=[] | .jobs[1].steps[1].name=$stamp' <<< "$JOBS")
 [[ $(EMPTY=true JOBS="$desktop_only" select_run false) == "$want" ]]
+
+# Execute the workflow step too. Only an exact pre-check may replace a missing draft.
+sed -n '/^      - name: Reuse a verified draft/,/^      - name: Install the pinned Rust toolchain/p' .github/workflows/mutants.yml |
+    sed -n '/^        run: |$/,$ {s/^          //p;}' > "$tmp/reuse"
+test -s "$tmp/reuse"
+export GITHUB_WORKFLOW_SHA="$HEAD_SHA" IS_DRAFT=false PARALLEL=true blob INSTALLER_BLOB="$installer"
+manual_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/98"
+manual() {
+    jq -cn --arg name "$1" --arg url "$manual_url" '{workflow_runs:[{
+        display_title:$name, head_sha:env.BASE_SHA, html_url:$url, status:"completed",
+        conclusion:"success", run_attempt:1, event:"workflow_dispatch", path:".github/workflows/mutants.yml"}]}'
+}
+reuse() {
+    : > "$GITHUB_OUTPUT"
+    bash -euo pipefail "$tmp/reuse"
+    [[ $(cat "$GITHUB_OUTPUT") == "$1" ]] || { echo "unexpected reuse: $2" >&2; exit 1; }
+}
+name="Mutants $BASE_SHA...$HEAD_SHA"
+MANUAL=$(manual "$name PR $PR_NUMBER")
+export MANUAL
+reuse "$want" prefer-draft
+JOBS='{}' reuse "url=$manual_url" manual
+RUNS='{}' IS_DRAFT=true reuse "draft_key=$key"$'\n'"url=$manual_url" early
+RUNS='{}' EVENT_BASE="$blob" reuse '' stale-base
+RUNS='{}' MANUAL=$(manual "$name PR 43") reuse '' wrong-pr
+RUNS='{}' MANUAL=$(manual "Mutants $blob...$HEAD_SHA PR 42") reuse '' wrong-base
+RUNS='{}' MANUAL=$(manual "Mutants $BASE_SHA...$blob PR 42") reuse '' wrong-head
+RUNS='{}' MANUAL=$(manual "$name") reuse '' no-pr
+RUNS='{}' MANUAL=$(jq '.workflow_runs[0].conclusion="failure"' <<< "$MANUAL") reuse '' failed
+RUNS='{}' MANUAL=$(jq '.workflow_runs[0].run_attempt=2' <<< "$MANUAL") reuse '' retry
+PARALLEL=false MANUAL=$(manual "$name") reuse "url=$manual_url" ordinary
 
 # A required leg which disappears must never qualify for this proof.
 sed -n '/^      - name: Check the shards$/,/^      # Put the tested inputs/p' .github/workflows/mutants.yml |
