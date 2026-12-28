@@ -600,7 +600,7 @@ pub async fn handle_cli_acp(
 mod backup_external_restore;
 
 use backup_external_restore::{
-    append_file, append_home, collect_memory_provider_external_backup_files,
+    append_file, append_home, collect_memory_provider_external_backup_files, links_left_out,
     refuse_running_gateway, restore_backup_archive,
 };
 #[cfg(test)]
@@ -672,14 +672,6 @@ pub async fn handle_cli_backup(output: Option<String>) -> Result<(), hermes_core
         println!("Included {external_count} memory-provider file(s) stored outside HERMES_HOME.");
     }
     Ok(())
-}
-
-/// What the closing line of a backup adds when links were left out of the archive.
-fn links_left_out(links: usize) -> String {
-    if links == 0 {
-        return String::new();
-    }
-    format!(". {links} link(s) were left out, so what they point to is not in the archive.")
 }
 
 /// Handle `hermes import <path>`.

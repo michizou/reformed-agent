@@ -28,7 +28,9 @@ use confined_fs::{
     confined_fs_error_to_agent, ensure_confined_dir, write_confined_file, RestoredFileId,
     RestoredFileMeta,
 };
-pub(super) use live_files::{append_file, append_home, refuse_running_gateway};
+pub(super) use live_files::{
+    append_file, append_home, links_left_out, refuse_running_gateway,
+};
 use live_files::{is_database, is_run_file, settle_database};
 
 #[derive(Debug, Default, PartialEq, Eq)]

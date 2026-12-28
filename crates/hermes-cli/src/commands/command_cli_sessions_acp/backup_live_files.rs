@@ -153,6 +153,14 @@ pub(in crate::commands) fn append_home<W: Write>(
     append_folder(tar, Path::new(CLI_BACKUP_HERMES_PREFIX), hermes_dir)
 }
 
+/// What the closing line of a backup adds when links were left out of the archive.
+pub(in crate::commands) fn links_left_out(links: usize) -> String {
+    if links == 0 {
+        return String::new();
+    }
+    format!(". {links} link(s) were left out, so what they point to is not in the archive.")
+}
+
 fn append_folder<W: Write>(
     tar: &mut tar::Builder<W>,
     name: &Path,
