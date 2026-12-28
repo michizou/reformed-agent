@@ -888,6 +888,31 @@ async fn configure_platform_basic_prompts(
     Ok(())
 }
 
+/// What setup says once `platform` is off in config.yaml. A start turns some platforms on again if
+/// the variable for their token is set, and the CLI sets that variable from its key in config.yaml.
+fn turned_off_notice(key: &str, label: &str, platform: &PlatformConfig) -> String {
+    let (variable, in_config) = match key {
+        "telegram" => ("TELEGRAM_BOT_TOKEN", "bot_token"),
+        "discord" => ("DISCORD_BOT_TOKEN", "bot_token"),
+        "matrix" => ("MATRIX_ACCESS_TOKEN", "access_token"),
+        "mattermost" => ("MATTERMOST_TOKEN", "token"),
+        _ => return format!("Turned off {label}. Its settings are kept."),
+    };
+    if non_empty_env(variable).is_none() {
+        return format!("Turned off {label}. Its settings are kept.");
+    }
+    let mut notice = format!(
+        "{label} is off in config.yaml, but {variable} turns it on again at the next start. \
+         To keep it off, remove {variable} from the environment and the .env file."
+    );
+    if platform.extra.contains_key(in_config) || (key == "mattermost" && platform.token.is_some()) {
+        notice.push_str(&format!(
+            " Also remove `{in_config}` under `platforms.{key}` in config.yaml, which sets it."
+        ));
+    }
+    notice
+}
+
 async fn run_gateway_setup(cli: &Cli) -> Result<(), AgentError> {
     println!("Gateway setup wizard");
     println!("--------------------");
@@ -1095,17 +1120,19 @@ async fn run_gateway_setup(cli: &Cli) -> Result<(), AgentError> {
         }
     }
 
-    for (key, _) in &turned_off {
+    let mut notices = Vec::new();
+    for (key, label) in &turned_off {
         if let Some(platform) = disk.platforms.get_mut(*key) {
             platform.enabled = false;
+            notices.push(turned_off_notice(key, label, platform));
         }
     }
     validate_config(&disk).map_err(|e| AgentError::Config(e.to_string()))?;
     edit.save(&disk).map_err(|e| AgentError::Config(e.to_string()))?;
 
     println!();
-    for (_, label) in &turned_off {
-        println!("Turned off {label}. Its settings are kept.");
+    for notice in notices {
+        println!("{notice}");
     }
     println!("Gateway setup complete.");
     println!("Config saved: {}", cfg_path.display());

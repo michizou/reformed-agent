@@ -1179,6 +1179,107 @@ async fn full_setup_changes_known_tools_and_preserves_custom_keys() {
 }
 
 #[tokio::test]
+async fn gateway_setup_names_the_variable_that_turns_an_unticked_platform_on_again() {
+    let kept_on = |label: &str, variable: &str| {
+        format!(
+            "{label} is off in config.yaml, but {variable} turns it on again at the next start. \
+             To keep it off, remove {variable} from the environment and the .env file."
+        )
+    };
+    let turned_off = |label: &str| format!("Turned off {label}. Its settings are kept.");
+    let also = |field: &str, key: &str| {
+        format!(" Also remove `{field}` under `platforms.{key}` in config.yaml, which sets it.")
+    };
+    // The platform, its settings, a line of the home's .env, a variable and what setup says.
+    for (label, settings, env_file, variable, expected) in [
+        (
+            "Telegram",
+            "telegram: {enabled: true, token: fixture}",
+            "TELEGRAM_BOT_TOKEN=fixture",
+            "UNRELATED",
+            kept_on("Telegram", "TELEGRAM_BOT_TOKEN"),
+        ),
+        (
+            "Discord",
+            "discord: {enabled: true}",
+            "",
+            "DISCORD_BOT_TOKEN",
+            kept_on("Discord", "DISCORD_BOT_TOKEN"),
+        ),
+        (
+            "Matrix",
+            "matrix: {enabled: true, access_token: fixture}",
+            "",
+            "UNRELATED",
+            kept_on("Matrix", "MATRIX_ACCESS_TOKEN") + &also("access_token", "matrix"),
+        ),
+        (
+            "Mattermost",
+            "mattermost: {enabled: true, token: fixture}",
+            "",
+            "UNRELATED",
+            kept_on("Mattermost", "MATTERMOST_TOKEN") + &also("token", "mattermost"),
+        ),
+        (
+            "Mattermost",
+            "mattermost: {enabled: true}",
+            "MATTERMOST_TOKEN=fixture",
+            "UNRELATED",
+            kept_on("Mattermost", "MATTERMOST_TOKEN"),
+        ),
+        (
+            "Mattermost",
+            "mattermost: {enabled: true}",
+            "",
+            "UNRELATED",
+            turned_off("Mattermost"),
+        ),
+        // Slack and ntfy stay off, whatever their variables hold.
+        (
+            "Slack",
+            "slack: {enabled: true}",
+            "SLACK_BOT_TOKEN=fixture",
+            "UNRELATED",
+            turned_off("Slack"),
+        ),
+    ] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let home = sandbox.path().join("hermes");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(
+            home.join("config.yaml"),
+            format!("platforms:\n  {settings}\n"),
+        )
+        .unwrap();
+        std::fs::write(home.join(".env"), format!("{env_file}\n")).unwrap();
+        let stdout = tokio::time::timeout(Duration::from_secs(30), async {
+            let mut child = isolated_hermes::isolated_hermes(sandbox.path())
+                .args(["gateway", "setup"])
+                .env(variable, "fixture")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut menu = BufReader::new(child.stdout.take().unwrap()).lines();
+            let mut input = child.stdin.take().unwrap();
+            select(&mut menu, &mut input, label).await;
+            input.write_all(b"\n").await.unwrap();
+            drop(input);
+            let mut stdout = String::new();
+            menu.into_inner().read_to_string(&mut stdout).await.unwrap();
+            assert!(child.wait().await.unwrap().success(), "{stdout}");
+            stdout
+        })
+        .await
+        .expect("gateway setup timed out");
+        assert!(
+            stdout.lines().any(|line| line == expected),
+            "{expected}\n{stdout}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn gateway_setup_turns_off_unticked_platforms_and_keeps_their_settings() {
     let sandbox = tempfile::tempdir().unwrap();
     let config_path = sandbox.path().join("hermes/config.yaml");
