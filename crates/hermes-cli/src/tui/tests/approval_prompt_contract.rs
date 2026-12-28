@@ -258,7 +258,7 @@ fn a_key_read_before_the_frame_that_allows_a_choice_does_not_choose() {
 
     // The last rows were not on the screen yet.
     let mut screen = Screen::new(48, 12);
-    let _answered = screen.ask_command(&vec!["chmod 777 x"; 10].join("\n"));
+    let _answered = screen.ask_command(&["chmod 777 x"; 10].join("\n"));
     assert!(screen.shows("Read 8 of 15"));
     screen.press(KeyCode::PageDown);
     screen.now += 4 * REST;
