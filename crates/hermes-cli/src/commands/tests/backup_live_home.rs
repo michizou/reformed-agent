@@ -229,7 +229,7 @@ async fn an_orphan_database_log_cannot_overwrite_a_destination_log() {
         .await
         .unwrap_err()
         .to_string()
-        .contains("without its database first"));
+        .contains("sessions.db is open"));
     assert_eq!(std::fs::read(&wal).unwrap(), before);
     drop(live);
     assert_eq!(notes(&db), ["keep"]);
@@ -381,6 +381,57 @@ async fn an_import_of_an_earlier_archive_keeps_its_log_and_leaves_out_run_files(
     assert!(!home.join("gateway_state.json").exists());
     assert!(!home.join("profiles/work/gateway_state.json").exists());
     assert!(!home.join("profiles/work/interactive.session.lock").exists());
+}
+
+#[tokio::test]
+async fn an_import_takes_a_log_stored_before_its_database_over_a_closed_one() {
+    if !entered("an_import_takes_a_log_stored_before_its_database_over_a_closed_one") {
+        return;
+    }
+    let home = hermes_config::hermes_home();
+    let earlier = tempdir().unwrap();
+    let source = earlier.path().join("state.db");
+    stopped_mid_write(&source, "logged");
+    let database = std::fs::read(&source).unwrap();
+    let log = std::fs::read(beside(&source, "-wal")).unwrap();
+    let index = [0; 32_768];
+    let db = home.join("profiles/work/state.db");
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    drop(open_live_db(&db, "keep"));
+
+    // The log's database must end up in the home as a database.
+    write_archive(&[
+        ("hermes/new.txt", b"new"),
+        ("hermes/profiles/work/state.db", &database),
+        ("hermes/profiles/work/state.db-wal", &log),
+        ("hermes/profiles/work/state.db", b"plain archive file"),
+    ]);
+    let refused = import().await.unwrap_err().to_string();
+    assert!(refused.contains("without its database"), "{refused}");
+    assert!(!home.join("new.txt").exists());
+    assert_eq!(notes(&db), ["keep"]);
+
+    // A restore that stops part way leaves no new log beside the old database.
+    std::fs::create_dir_all(home.join("blocked/folder")).unwrap();
+    write_archive(&[
+        ("hermes/profiles/work/state.db-wal", &log),
+        ("hermes/blocked", b"a folder is in the way"),
+        ("hermes/profiles/work/state.db", &database),
+    ]);
+    import().await.expect_err("a folder is in the way");
+    assert!(!beside(&db, "-wal").exists());
+    assert_eq!(notes(&db), ["keep"]);
+
+    // The old log goes with the old database.
+    std::fs::remove_file(&db).unwrap();
+    stopped_mid_write(&db, "stale");
+    write_archive(&[
+        ("hermes/profiles/work/state.db-wal", &log),
+        ("hermes/profiles/work/state.db-shm", &index),
+        ("hermes/profiles/work/state.db", &database),
+    ]);
+    import().await.expect("import an earlier archive");
+    assert_eq!(notes(&db), ["logged"]);
 }
 
 #[tokio::test]
