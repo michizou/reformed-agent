@@ -5,7 +5,7 @@ ignore = [
     # Added 2026-12-07; review 2027-03-07 or on any accesskit / atspi / zbus upgrade.
     # Path (Cargo.lock): crates/reformed-desktop -> eframe 0.38.0 -> egui-winit ->
     # accesskit_winit 0.34.2 -> accesskit_unix 0.24.1 -> atspi 0.29.0 -> atspi-common 0.13.0 ->
-    # zbus 5.19.0 / zbus_names 4.3.5 / zvariant 5.15.1 / zvariant_derive 5.15.1.
+    # zbus 5.19.1 / zbus_names 4.3.5 / zvariant 5.15.1 / zvariant_derive 5.15.1.
     # The standalone crates moved into zbus 6. accesskit_unix and atspi still require
     # zbus 5. zvariant_derive runs at build time. Keep Linux screen reader support.
     # Audit checks that only reformed-desktop reaches them through accesskit_unix.
