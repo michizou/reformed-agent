@@ -248,6 +248,7 @@ fn transcript_fingerprint(messages: &[hermes_core::Message], state: &TuiState, w
     let mut hasher = DefaultHasher::new();
     width.hash(&mut hasher);
     state.stream_buffer.hash(&mut hasher);
+    state.live_transcript.hash(&mut hasher);
     state.show_timestamps.hash(&mut hasher);
     state.view_density.hash(&mut hasher);
     let mut expanded = state.expanded_tool_cards.iter().collect::<Vec<_>>();

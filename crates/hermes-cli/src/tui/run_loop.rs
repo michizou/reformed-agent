@@ -388,6 +388,7 @@ pub async fn run(mut app: App) -> Result<(), AgentError> {
                         finalize_interrupted_tui_session(&mut app, &mut state, "shutdown_signal");
                         state.finish_processing_cycle(INTERRUPTED_ACTIVITY);
                         state.stream_buffer.clear();
+                        state.live_transcript.clear();
                         state.stream_muted = false;
                         state.stream_needs_break = false;
                         state.active_tools.clear();

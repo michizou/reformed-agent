@@ -168,6 +168,117 @@ fn append_transcript_message_lines(
     }
 }
 
+fn append_live_transcript_lines(
+    lines: &mut Vec<Line<'static>>,
+    state: &TuiState,
+    styles: &crate::theme::ResolvedStyles,
+    colors: &crate::theme::RatatuiColors,
+    divider: &str,
+) {
+    if !lines.is_empty() {
+        lines.push(Line::from(String::new()));
+    }
+    lines.push(Line::from(vec![
+        Span::styled(
+            " ╭ ● ",
+            styles.assistant_response.add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "REFORMED (streaming)",
+            styles.assistant_response.add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    let dim = Style::default()
+        .fg(colors.status_bar_dim)
+        .bg(colors.background);
+    for entry in &state.live_transcript {
+        match entry {
+            LiveTranscriptEntry::Thinking(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                lines.push(Line::from(vec![Span::styled(
+                    "    🤔 reasoning",
+                    dim.add_modifier(Modifier::ITALIC),
+                )]));
+                for line in trimmed.lines() {
+                    for segment in
+                        hard_wrap_segments(line.trim_end(), TRANSCRIPT_CONTENT_WRAP_COLS)
+                    {
+                        lines.push(Line::from(Span::styled(
+                            format!("      {segment}"),
+                            dim.add_modifier(Modifier::ITALIC),
+                        )));
+                    }
+                }
+            }
+            LiveTranscriptEntry::Text(text) => {
+                let rendered = render_assistant_markdown_lines(text, styles, colors);
+                lines.extend(tail_render_lines_with_notice(
+                    rendered,
+                    MAX_STREAM_RENDER_LINES,
+                    colors,
+                ));
+            }
+            LiveTranscriptEntry::ToolStart {
+                tool,
+                args_preview,
+            } => {
+                let summary = if args_preview.trim().is_empty() {
+                    tool.clone()
+                } else {
+                    format!("{} {}", tool, args_preview.trim())
+                };
+                for (idx, segment) in hard_wrap_segments(&summary, TRANSCRIPT_CONTENT_WRAP_COLS)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let prefix = if idx == 0 { "    ↳ " } else { "      " };
+                    lines.push(Line::from(vec![
+                        Span::styled(prefix, dim),
+                        Span::styled(segment, styles.tool_call),
+                    ]));
+                }
+            }
+            LiveTranscriptEntry::ToolComplete {
+                tool,
+                result_preview,
+            } => {
+                lines.push(Line::from(vec![
+                    Span::styled("    ✓ ", dim),
+                    Span::styled(tool.clone(), styles.tool_call),
+                ]));
+                let trimmed = result_preview.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                for line in trimmed.lines() {
+                    for segment in
+                        hard_wrap_segments(line.trim_end(), TRANSCRIPT_CONTENT_WRAP_COLS)
+                    {
+                        lines.push(Line::from(vec![
+                            Span::styled("      ", dim),
+                            Span::styled(segment, styles.tool_result),
+                        ]));
+                    }
+                }
+            }
+        }
+    }
+    lines.push(Line::from(vec![Span::styled(
+        "    ▌",
+        Style::default()
+            .fg(colors.accent)
+            .bg(colors.background)
+            .add_modifier(Modifier::BOLD),
+    )]));
+    lines.push(Line::from(vec![Span::styled(
+        divider.to_string(),
+        dim,
+    )]));
+}
+
 fn build_transcript_lines(
     messages: &[hermes_core::Message],
     state: &mut TuiState,
@@ -192,8 +303,10 @@ fn build_transcript_lines(
         );
     }
 
-    // Streaming buffer (partial assistant response)
-    if !state.stream_buffer.is_empty() {
+    // Streaming live transcript (partial assistant response, reasoning and tools)
+    if !state.live_transcript.is_empty() {
+        append_live_transcript_lines(&mut lines, state, styles, colors, &divider);
+    } else if !state.stream_buffer.is_empty() {
         if !lines.is_empty() {
             lines.push(Line::from(String::new()));
         }

@@ -586,6 +586,7 @@ fn handle_agent_run_complete(
         }
     }
     state.stream_buffer.clear();
+    state.live_transcript.clear();
     state.stream_muted = false;
     state.stream_needs_break = false;
     state.active_tools.clear();
@@ -619,6 +620,7 @@ fn handle_managed_app_run_complete(
         }
     }
     state.stream_buffer.clear();
+    state.live_transcript.clear();
     state.stream_muted = false;
     state.stream_needs_break = false;
     state.active_tools.clear();
@@ -716,6 +718,7 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                 }
             }
             state.stream_buffer.push_str(&delta);
+            state.append_live_text(&delta);
             true
         }
         Event::StreamChunk(chunk) => {
@@ -767,6 +770,13 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                                     "Δtools active={}",
                                     state.active_tools.len()
                                 ));
+                                let transcript_args = extra
+                                    .get("args_excerpt")
+                                    .or_else(|| extra.get("args_preview"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim();
+                                state.record_live_tool_start(&tool, transcript_args);
                             }
                             "tool_complete" => {
                                 let tool = extra
@@ -797,6 +807,13 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                                         ));
                                     }
                                 }
+                                let transcript_result = extra
+                                    .get("result_excerpt")
+                                    .or_else(|| extra.get("result_preview"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim();
+                                state.record_live_tool_complete(&tool, transcript_result);
                             }
                             "status" => {
                                 let event_type = extra
@@ -884,16 +901,18 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                         }
                     }
                     if let Some(thinking) = extra.get("thinking").and_then(|v| v.as_str()) {
-                        state.append_live_thinking(thinking);
+                        state.append_live_reasoning(thinking);
                     }
                 }
                 if let Some(content) = delta.content {
                     if !state.stream_muted {
                         if state.stream_needs_break {
                             state.stream_buffer.push_str("\n\n");
+                            state.append_live_text("\n\n");
                             state.stream_needs_break = false;
                         }
                         state.stream_buffer.push_str(&content);
+                        state.append_live_text(&content);
                         if !state.saw_first_token {
                             state.saw_first_token = true;
                             let first_token_ms = state
@@ -938,6 +957,7 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
             } else {
                 state.finish_processing_cycle("✔ completed in");
                 state.stream_buffer.clear();
+                state.live_transcript.clear();
                 state.stream_muted = false;
                 state.stream_needs_break = false;
                 state.active_tools.clear();

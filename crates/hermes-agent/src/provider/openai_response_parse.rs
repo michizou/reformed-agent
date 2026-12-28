@@ -125,13 +125,15 @@ fn parse_sse_chunk(json: &Value) -> Option<StreamChunk> {
         .and_then(|d| d.get("content"))
         .and_then(|c| c.as_str())
         .map(str::to_string);
+    let thinking = delta_obj.and_then(crate::reasoning::parse_reasoning);
+    let extra = thinking.map(|text| serde_json::json!({ "thinking": text }));
     let tool_calls = parse_sse_tool_calls(delta_obj);
 
-    let delta = if content.is_some() || tool_calls.is_some() {
+    let delta = if content.is_some() || tool_calls.is_some() || extra.is_some() {
         Some(StreamDelta {
             content,
             tool_calls,
-            extra: None,
+            extra,
         })
     } else {
         None
@@ -400,5 +402,50 @@ mod tool_call_id_settling_tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].id.as_deref(), Some("call_sse_1"));
         assert_eq!(calls[1].id, None);
+    }
+
+    #[test]
+    fn sse_chunk_keeps_reasoning_content_with_content() {
+        let chunk = parse_sse_chunk(&json!({
+            "choices": [{
+                "delta": {
+                    "content": "answer",
+                    "reasoning_content": "step by step",
+                },
+                "finish_reason": null
+            }]
+        }))
+        .expect("chunk");
+        let delta = chunk.delta.expect("delta");
+        assert_eq!(delta.content.as_deref(), Some("answer"));
+        assert_eq!(
+            delta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get("thinking"))
+                .and_then(|v| v.as_str()),
+            Some("step by step")
+        );
+    }
+
+    #[test]
+    fn sse_chunk_maps_reasoning_alias_and_details() {
+        for delta in [
+            json!({ "reasoning": "alias thought" }),
+            json!({ "reasoning_details": [{ "text": "detail thought" }] }),
+        ] {
+            let chunk = parse_sse_chunk(&json!({
+                "choices": [{ "delta": delta, "finish_reason": null }]
+            }))
+            .expect("chunk");
+            let delta = chunk.delta.expect("delta");
+            let thinking = delta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get("thinking"))
+                .and_then(|v| v.as_str())
+                .expect("thinking");
+            assert!(thinking.contains("thought"));
+        }
     }
 }

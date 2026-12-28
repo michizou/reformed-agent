@@ -23,23 +23,28 @@ impl App {
             })),
             on_tool_start: Some(Box::new(move |tool: &str, args: &Value| {
                 let arg_preview = App::preview_for_status(&args.to_string(), 140);
+                let args_text = args.to_string();
+                let arg_excerpt = App::stream_excerpt(&args_text, 400);
                 App::push_stream_extra_event(
                     &tool_start_shared,
                     serde_json::json!({
                         "ui_event": "tool_start",
                         "tool": tool,
                         "args_preview": arg_preview,
+                        "args_excerpt": arg_excerpt,
                     }),
                 );
             })),
             on_tool_complete: Some(Box::new(move |tool: &str, content: &str| {
                 let preview = App::preview_for_status(content, 160);
+                let excerpt = App::stream_excerpt(content, 1200);
                 App::push_stream_extra_event(
                     &tool_done_shared,
                     serde_json::json!({
                         "ui_event": "tool_complete",
                         "tool": tool,
                         "result_preview": preview,
+                        "result_excerpt": excerpt,
                     }),
                 );
             })),
@@ -59,6 +64,16 @@ impl App {
             })),
             ..AgentCallbacks::default()
         }
+    }
+
+    fn stream_excerpt(raw: &str, max_chars: usize) -> String {
+        let trimmed = raw.trim();
+        if trimmed.chars().count() <= max_chars {
+            return trimmed.to_string();
+        }
+        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 
     fn emit_lifecycle_event(
