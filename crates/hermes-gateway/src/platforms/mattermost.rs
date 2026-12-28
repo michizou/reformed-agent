@@ -24,6 +24,10 @@ use crate::platforms::unconfirmed::{describe_lost_reply, may_have_arrived};
 #[cfg(test)]
 use std::future::Future;
 
+mod inbound;
+
+pub use inbound::MattermostInboundPolicy;
+
 const MATTERMOST_WS_BACKOFF_STEPS: &[u64] = &[2, 5, 10, 30, 60];
 
 // ---------------------------------------------------------------------------
@@ -48,6 +52,7 @@ pub struct IncomingMattermostMessage {
     pub message: String,
     pub thread_id: Option<String>,
     pub is_bot: bool,
+    pub is_dm: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -354,6 +359,14 @@ impl MattermostAdapter {
         let data = event.data.as_ref()?;
         let post_str = data.get("post").and_then(|v| v.as_str())?;
         let post: serde_json::Value = serde_json::from_str(post_str).ok()?;
+        // System posts (joins, header changes, ...) are not user messages.
+        if post
+            .get("type")
+            .and_then(|v| v.as_str())
+            .is_some_and(|kind| !kind.is_empty())
+        {
+            return None;
+        }
 
         let post_id = post.get("id").and_then(|v| v.as_str())?.to_string();
         let channel_id = post.get("channel_id").and_then(|v| v.as_str())?.to_string();
@@ -368,25 +381,22 @@ impl MattermostAdapter {
             .or_else(|| post.get("channel_type"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
+        let is_dm = channel_type == "D";
         let mut thread_id = post
             .get("root_id")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_string);
-        if thread_id.is_none()
-            && reply_to_mode.eq_ignore_ascii_case("thread")
-            && channel_type != "D"
-        {
+        if thread_id.is_none() && reply_to_mode.eq_ignore_ascii_case("thread") && !is_dm {
             thread_id = Some(post_id.clone());
         }
 
-        let is_bot = post
-            .get("props")
-            .and_then(|p| p.get("from_bot"))
-            .and_then(|v| v.as_str())
-            .map(|v| v == "true")
-            .unwrap_or(false);
+        let is_bot = match post.get("props").and_then(|p| p.get("from_bot")) {
+            Some(serde_json::Value::Bool(flag)) => *flag,
+            Some(serde_json::Value::String(flag)) => flag.eq_ignore_ascii_case("true"),
+            _ => false,
+        };
 
         Some(IncomingMattermostMessage {
             post_id,
@@ -395,6 +405,7 @@ impl MattermostAdapter {
             message,
             thread_id,
             is_bot,
+            is_dm,
         })
     }
 
@@ -1404,6 +1415,45 @@ mod tests {
         assert_eq!(msg.user_id, "user-1");
         assert_eq!(msg.message, "hello");
         assert_eq!(msg.thread_id, None);
+        assert!(msg.is_bot);
+        assert!(!msg.is_dm);
+    }
+
+    #[test]
+    fn parse_ws_event_ignores_system_posts_and_marks_direct_messages() {
+        let system = MattermostWsEvent {
+            event: "posted".to_string(),
+            data: Some(serde_json::json!({
+                "post": serde_json::json!({
+                    "id": "system-1",
+                    "channel_id": "channel-1",
+                    "user_id": "user-1",
+                    "message": "user joined",
+                    "type": "system_join_channel"
+                }).to_string()
+            })),
+            broadcast: None,
+            seq: None,
+        };
+        assert!(MattermostAdapter::parse_ws_event(&system).is_none());
+
+        let direct = MattermostWsEvent {
+            event: "posted".to_string(),
+            data: Some(serde_json::json!({
+                "channel_type": "D",
+                "post": serde_json::json!({
+                    "id": "dm-1",
+                    "channel_id": "dm-channel",
+                    "user_id": "user-1",
+                    "message": "hello",
+                    "props": { "from_bot": true }
+                }).to_string()
+            })),
+            broadcast: None,
+            seq: None,
+        };
+        let msg = MattermostAdapter::parse_ws_event(&direct).expect("dm event");
+        assert!(msg.is_dm);
         assert!(msg.is_bot);
     }
 

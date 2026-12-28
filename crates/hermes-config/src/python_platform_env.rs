@@ -269,12 +269,23 @@ fn apply_dingtalk_env(config: &mut GatewayConfig) {
 }
 
 fn apply_mattermost_env(config: &mut GatewayConfig) {
-    let server_url = env_nonempty("MATTERMOST_SERVER_URL");
+    let server_url =
+        env_nonempty("MATTERMOST_SERVER_URL").or_else(|| env_nonempty("MATTERMOST_URL"));
     let token = env_nonempty("MATTERMOST_TOKEN");
     let team_id = env_nonempty("MATTERMOST_TEAM_ID");
     let allowed_channels = env_nonempty("MATTERMOST_ALLOWED_CHANNELS");
+    let require_mention = env_nonempty("MATTERMOST_REQUIRE_MENTION");
+    let free_response_channels = env_nonempty("MATTERMOST_FREE_RESPONSE_CHANNELS");
+    let reply_to_mode = env_nonempty("MATTERMOST_REPLY_MODE");
 
-    if server_url.is_none() && token.is_none() && team_id.is_none() && allowed_channels.is_none() {
+    if server_url.is_none()
+        && token.is_none()
+        && team_id.is_none()
+        && allowed_channels.is_none()
+        && require_mention.is_none()
+        && free_response_channels.is_none()
+        && reply_to_mode.is_none()
+    {
         return;
     }
 
@@ -302,6 +313,24 @@ fn apply_mattermost_env(config: &mut GatewayConfig) {
             "allowed_channels",
             json!(comma_list_to_strings(&v)),
         );
+    }
+    if let Some(v) = require_mention {
+        mattermost.require_mention = Some(env_bool(&v));
+    }
+    if let Some(v) = free_response_channels {
+        set_extra(
+            mattermost,
+            "free_response_channels",
+            json!(comma_list_to_strings(&v)),
+        );
+    }
+    if let Some(v) = reply_to_mode {
+        let mode = if v.eq_ignore_ascii_case("thread") {
+            "thread"
+        } else {
+            "off"
+        };
+        set_extra(mattermost, "reply_to_mode", json!(mode));
     }
 }
 
@@ -1112,6 +1141,46 @@ mod tests {
         unsafe {
             std::env::remove_var("MATTERMOST_ALLOWED_CHANNELS");
             std::env::remove_var("MATRIX_ALLOWED_ROOMS");
+        }
+    }
+
+    #[test]
+    fn mattermost_inbound_env_settings_are_imported() {
+        let _env = env_lock();
+        unsafe {
+            std::env::set_var("MATTERMOST_URL", "https://mattermost.example.invalid");
+            std::env::set_var("MATTERMOST_REQUIRE_MENTION", "false");
+            std::env::set_var("MATTERMOST_FREE_RESPONSE_CHANNELS", "chanA,chanB");
+            std::env::set_var("MATTERMOST_REPLY_MODE", "thread");
+        }
+        let mut cfg = GatewayConfig::default();
+        apply_python_named_platform_env(&mut cfg);
+        let mattermost = cfg.platforms.get("mattermost").expect("mattermost block");
+        assert_eq!(
+            mattermost.extra.get("server_url").and_then(|v| v.as_str()),
+            Some("https://mattermost.example.invalid")
+        );
+        assert_eq!(mattermost.require_mention, Some(false));
+        assert_eq!(
+            mattermost
+                .extra
+                .get("free_response_channels")
+                .and_then(|v| v.as_array())
+                .map(|items| items.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>()),
+            Some(vec!["chanA", "chanB"])
+        );
+        assert_eq!(
+            mattermost
+                .extra
+                .get("reply_to_mode")
+                .and_then(|v| v.as_str()),
+            Some("thread")
+        );
+        unsafe {
+            std::env::remove_var("MATTERMOST_URL");
+            std::env::remove_var("MATTERMOST_REQUIRE_MENTION");
+            std::env::remove_var("MATTERMOST_FREE_RESPONSE_CHANNELS");
+            std::env::remove_var("MATTERMOST_REPLY_MODE");
         }
     }
 

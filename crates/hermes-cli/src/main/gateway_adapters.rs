@@ -357,15 +357,26 @@ async fn register_gateway_adapters(
                 team_id: extra_string(platform_cfg, "team_id"),
                 proxy: Default::default(),
                 reply_to_mode: extra_string(platform_cfg, "reply_to_mode")
+                    .or_else(|| extra_string(platform_cfg, "reply_mode"))
                     .unwrap_or_else(|| "off".to_string()),
             };
-            register_or_log_adapter(
-                &gateway,
-                "mattermost",
-                "Mattermost",
-                MattermostAdapter::new(mm_cfg),
-            )
-            .await;
+            match MattermostAdapter::new(mm_cfg) {
+                Ok(adapter) => {
+                    let adapter = Arc::new(adapter);
+                    let policy = MattermostInboundPolicy::from_platform_config(platform_cfg);
+                    gateway
+                        .register_adapter("mattermost", adapter.clone())
+                        .await;
+                    let gateway_for_loop = gateway.clone();
+                    spawn_sidecar(
+                        sidecar_tasks,
+                        async move {
+                            adapter.poll_gateway(gateway_for_loop, policy).await;
+                        },
+                    );
+                }
+                Err(e) => println!("Mattermost enabled but failed to initialize: {e}"),
+            }
         }
     }
 
