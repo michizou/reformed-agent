@@ -428,13 +428,25 @@ fn joined_coverage_halves_keep_every_line_and_refuse_a_cut_off_report() {
          DA:314,9007200000000001\nDA:315,18446744073709551615\nend_of_record\n\
          SF:b.rs\nDA:4,3000000000\nend_of_record\n"
     );
+    assert!(joined.stderr.is_empty());
+    // Each half can be valid even when their sum needs 65 bits.
+    let capped = join(
+        "SF:a.rs\nDA:313,18446744073709551614\nDA:314,18446744073709551615\nend_of_record",
+    );
+    assert!(capped.status.success(), "{capped:?}");
+    assert_eq!(
+        String::from_utf8(capped.stdout).unwrap(),
+        "SF:a.rs\nDA:1,3\nDA:2,0\nDA:10,0\nDA:313,18446744073709551615\n\
+         DA:314,18446744073709551615\nend_of_record\nSF:b.rs\nDA:4,0\nend_of_record\n"
+    );
+    assert!(String::from_utf8_lossy(&capped.stderr).contains("::warning::Capped 2 LCOV"));
     for bad in [
         "",
         "SF:a.rs\nDA:1,2\n",
         "SF:a.rs\nDA:1,-1\nend_of_record",
         "SF:a.rs\nDA:2,1e9\nend_of_record",
         "SF:a.rs\nDA:2,18446744073709551616\nend_of_record",
-        "SF:a.rs\nDA:313,18446744073709551614\nend_of_record",
+        "SF:a.rs\nDA:313,18446744073709551616\nend_of_record",
     ] {
         let refused = join(bad);
         assert!(!refused.status.success(), "{bad:?}");
