@@ -1260,12 +1260,11 @@ mod tests {
     fn assert_delivery(path: &Path, policy: &MediaDeliveryPolicy, delivered: bool) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"fixture").unwrap();
+        let roots = &policy.allowed_roots;
         assert_eq!(
             validate_media_delivery_path_with_policy(&path.to_string_lossy(), policy),
             delivered.then(|| std::fs::canonicalize(path).unwrap()),
-            "{} with allowed roots {:?}",
-            path.display(),
-            policy.allowed_roots
+            "{path:?} with allowed roots {roots:?}"
         );
     }
 

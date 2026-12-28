@@ -232,7 +232,7 @@ fn an_approval_card_that_needs_two_messages_is_refused() {
     let reason =
         |stops: usize| ".".repeat(stops) + &"b".repeat(APPROVAL_DESCRIPTION_MAX_CHARS - stops);
     let card = approval_card_text(&approval_request(&command, &reason(0)), true);
-    let room = MAX_MESSAGE_LENGTH - sent_len(&card);
+    let room = MAX_MESSAGE_LENGTH - to_telegram_markdown_v2(&card).encode_utf16().count();
     assert_eq!(refusal(&command, &reason(room)), None);
     assert!(refusal(&command, &reason(room + 1))
         .expect("refused")
