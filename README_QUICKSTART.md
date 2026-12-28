@@ -24,7 +24,7 @@ Run in Bash on Linux (`x86_64`, `aarch64`, `armv7` hard float, `i686` or
 
 ```bash
 curl -fsSL https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.10/install.sh -o install.sh &&
-  printf '%s  install.sh\n' 259fbe31f9182272e7ff1015bb098dec2be0a073d000c216ed93d8ef5cd37f4d |
+  printf '%s  install.sh\n' 0c7a06ad2e0bdcde262c2472ebb96b6e67d7304124248aebd4f5f9733153ef5d |
   if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi &&
   bash install.sh v0.25.10 --skip-setup --dir "$HOME/.local/bin" &&
   export PATH="$HOME/.local/bin:$PATH"
@@ -38,7 +38,7 @@ Run in PowerShell 7 on `x86_64`, `aarch64` or `i686`.
 & {
     $ErrorActionPreference = 'Stop'
     Invoke-WebRequest 'https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.10/install.ps1' -OutFile install.ps1
-    if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash -ne 'abf65787cb3cc51e4a6b42689a01096f361046bbc4fa0fd860fc77677cbec0e3') {
+    if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash -ne 'dc1cea10019958901e64d6833a6782db2b8567b3b12e5f3ceef01505e122827a') {
         throw 'Installer checksum mismatch'
     }
     $bin = Join-Path $env:LOCALAPPDATA 'Programs\ReformedAgent'
