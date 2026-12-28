@@ -22,6 +22,8 @@
 
 Reformed Agent is a Rust-first autonomous agent runtime based on Hermes Agent that you run from the command line or through chat platforms. It installs as Rust binaries and needs no Python or Node.js runtime. It aims at functional parity with `NousResearch/hermes-agent` and includes controls for reliability, security and operator oversight. Upstream's source installer, by contrast, adds Python 3.14, Node.js, npm, pnpm, ripgrep and FFmpeg; tools that call another program, such as FFmpeg for video or `npx` for some MCP servers, still need it.
 
+> **Android / Termux fork note:** this fork contains Android (bionic) fixes and a GitHub Actions workflow that cross-builds an `aarch64-linux-android` binary for Termux. Download `reformed-agent-linux-aarch64-termux.tar.gz` from the [Termux releases](https://github.com/michizou/reformed-agent/releases) and set `HERMES_TUI_STRICT_DEFAULT_LANGUAGE=off` in `$HERMES_HOME/.env` so non-ASCII TUI replies are displayed.
+
 ## Install
 
 ### Prebuilt binaries
