@@ -33,6 +33,7 @@ fn assistant_markdown_closes_unlabelled_fence_before_following_text() {
         content,
         &theme.resolved_styles(),
         &theme.colors.to_ratatui_colors(),
+        76,
     );
     assert_eq!(
         lines.iter().map(Line::to_string).collect::<Vec<_>>(),
@@ -146,6 +147,42 @@ fn compact_activity_status_survives_a_taller_viewport() {
         assert!(status.replace(' ', "").contains("⛓:3"), "{status}");
         assert_eq!(state.scroll_offset, expected_offset);
     }
+}
+
+#[test]
+fn wide_conversation_uses_full_width_with_scrollbar_at_right_edge() {
+    if !crate::isolated_test_profile::enter(
+        "tui::rendering_tests::wide_conversation_uses_full_width_with_scrollbar_at_right_edge",
+    ) {
+        return;
+    }
+    let mut app = build_test_app(&hermes_config::hermes_home());
+    app.messages = vec![hermes_core::Message::user("wide ".repeat(400))];
+    let theme = Theme::default_theme();
+    let mut state = TuiState {
+        activity_lane_open: false,
+        ..TuiState::default()
+    };
+    let width = 140u16;
+    let height = 12u16;
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| render(frame, &app, &mut state, &theme))
+        .unwrap();
+    let cells = terminal.backend().buffer().content();
+    let width_usize = usize::from(width);
+    let scrollbar_col = width_usize - 2;
+    assert!((1..usize::from(height)).any(|y| {
+        let symbol = cells[y * width_usize + scrollbar_col].symbol();
+        symbol == "█" || symbol == "│"
+    }));
+    assert!((1..usize::from(height)).any(|y| {
+        cells[y * width_usize + 1..y * width_usize + scrollbar_col]
+            .iter()
+            .skip(80)
+            .any(|cell| cell.symbol() != " ")
+    }));
 }
 
 #[test]

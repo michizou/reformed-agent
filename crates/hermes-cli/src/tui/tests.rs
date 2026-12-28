@@ -1757,10 +1757,10 @@ mod tests {
     }
 
     #[test]
-    fn test_transcript_wrap_width_caps_at_80() {
+    fn test_transcript_wrap_width_uses_available_width() {
         assert_eq!(transcript_wrap_width(12), 12);
         assert_eq!(transcript_wrap_width(80), 80);
-        assert_eq!(transcript_wrap_width(140), 80);
+        assert_eq!(transcript_wrap_width(140), 140);
     }
 
     #[test]
@@ -1870,6 +1870,7 @@ mod tests {
                 &styles,
                 &colors,
                 &divider,
+                80,
             );
         }
 
@@ -1910,7 +1911,7 @@ mod tests {
         let colors = theme.colors.to_ratatui_colors();
         let styles = theme.resolved_styles();
         let content = "to=functions.memory 天安中彩樣\nregular line 大家好";
-        let lines = render_assistant_markdown_lines(content, &styles, &colors);
+        let lines = render_assistant_markdown_lines(content, &styles, &colors, 76);
         let joined = lines
             .iter()
             .map(Line::to_string)
@@ -1930,7 +1931,7 @@ mod tests {
         let code = "let note = (42, \"fixture text\");";
         let content = format!("~~~rust\n{code}\n~~~");
 
-        let lines = render_assistant_markdown_lines(&content, &styles, &colors);
+        let lines = render_assistant_markdown_lines(&content, &styles, &colors, 76);
         assert_eq!(lines.len(), 3);
         assert!(lines[0].to_string().contains("code (rust)"));
         assert_eq!(lines[1].to_string(), format!("    │ {code}"));
@@ -1960,7 +1961,7 @@ mod tests {
         let colors = theme.colors.to_ratatui_colors();
         let styles = theme.resolved_styles();
         let code = "let note = \"draft";
-        let lines = render_assistant_markdown_lines(&format!("~~~rust\n{code}"), &styles, &colors);
+        let lines = render_assistant_markdown_lines(&format!("~~~rust\n{code}"), &styles, &colors, 76);
 
         assert_eq!(lines[1].to_string(), format!("    │ {code}"));
         let string = lines[1].spans.last().unwrap();
@@ -1993,7 +1994,7 @@ mod tests {
             "1. Continue\n",
             "2) Finish",
         );
-        let lines = render_assistant_markdown_lines(content, &styles, &colors);
+        let lines = render_assistant_markdown_lines(content, &styles, &colors, 76);
         let text: Vec<_> = lines.iter().map(Line::to_string).collect();
         assert_eq!(text.len(), 8, "{text:?}");
         assert_eq!(text[0], "    ## Checks");

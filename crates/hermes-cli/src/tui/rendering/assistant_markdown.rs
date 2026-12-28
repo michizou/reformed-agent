@@ -2,6 +2,7 @@ fn render_assistant_markdown_lines(
     content: &str,
     styles: &crate::theme::ResolvedStyles,
     colors: &crate::theme::RatatuiColors,
+    text_width: usize,
 ) -> Vec<Line<'static>> {
     let mut rendered: Vec<Line<'static>> = Vec::new();
     let mut in_code_block = false;
@@ -186,7 +187,7 @@ fn render_assistant_markdown_lines(
             continue;
         }
 
-        for segment in hard_wrap_segments(trimmed, TRANSCRIPT_CONTENT_WRAP_COLS) {
+        for segment in hard_wrap_segments(trimmed, text_width) {
             rendered.push(render_inline_with_code(
                 "    ",
                 &segment,
@@ -234,7 +235,7 @@ mod assistant_markdown_render_tests {
         let colors = theme.colors.to_ratatui_colors();
         for fence in ["```", "~~~", "````", "~~~~"] {
             let content = format!("{fence}\nLibrary notes\n{fence}\nFollow the result.");
-            let lines = render_assistant_markdown_lines(&content, &styles, &colors);
+            let lines = render_assistant_markdown_lines(&content, &styles, &colors, 76);
             let text: Vec<_> = lines.iter().map(Line::to_string).collect();
             assert_eq!(
                 text,
