@@ -161,7 +161,7 @@ async fn ctrl_c_holds_messages_even_when_the_reply_had_just_ended() {
     assert!(events.send(queue_reply(&app, true, false)).is_ok());
     let mut task = Some(tokio::spawn(std::future::ready(())));
 
-    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane).await;
+    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane, Instant::now()).await;
     assert!(app.running && !state.processing);
     assert!(!queue_send(&mut app, &mut state));
     // An interrupt would drop the redirect that the agent never read.

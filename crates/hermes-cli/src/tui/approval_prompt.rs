@@ -50,7 +50,9 @@ const PASTE_IGNORED: &str = "Paste ignored whilst a command waits for your answe
 #[derive(Default)]
 pub(super) struct ApprovalPrompts {
     queue: VecDeque<Prompt>,
-    /// When a prompt was last open, or Enter or Esc last came too soon after that.
+    /// The screen shows a prompt.
+    on_screen: bool,
+    /// When a prompt left the screen, or Enter or Esc last came too soon after that.
     resting_from: Option<Instant>,
     /// Whether any key or paste starts the rest again, not only Enter and Esc.
     typing_restarts_rest: bool,
@@ -90,21 +92,19 @@ impl ApprovalPrompts {
         });
     }
 
-    /// The frame with the oldest prompt has reached the screen.
+    /// A frame has reached the screen, with the oldest prompt if one waits.
     pub(super) fn shown(&mut self, now: Instant) {
+        let was_on_screen = std::mem::replace(&mut self.on_screen, !self.queue.is_empty());
         if let Some(prompt) = self.queue.front_mut() {
             prompt.last_key.get_or_insert(now);
+            self.typing_restarts_rest = false;
+        } else if was_on_screen {
+            self.resting_from = Some(now);
         }
     }
 
-    /// Makes Enter and Esc wait until the keyboard has rested from `now`.
-    pub(super) fn rest_keys(&mut self, now: Instant) {
-        self.resting_from = self.resting_from.max(Some(now));
-        self.typing_restarts_rest = false;
-    }
-
-    /// After a command put text in the composer: as `rest_keys`, but typing starts the rest again,
-    /// so that an Enter meant for the command or for new text does not send what came back.
+    /// Makes Enter and Esc wait after a command put text in the composer. Typing starts the rest
+    /// again, so that an Enter meant for the command or for new text does not send what came back.
     pub(super) fn composer_filled(&mut self, now: Instant) {
         self.resting_from = Some(now);
         self.typing_restarts_rest = true;
@@ -180,21 +180,28 @@ impl Prompt {
         self.rested
     }
 
-    /// Notes that the rows that fit `page` are drawn. Text wrapped anew must be read anew.
+    /// Notes that the rows that fit `page` are drawn. Text wrapped anew must be read anew. No key
+    /// from before this frame may use a choice that it changes or makes possible.
     fn drawn(&mut self, cols: usize, rows: usize, page: usize) {
         if self.view.cols != cols {
             self.allow = false;
+            self.rested = false;
+            self.last_key = None;
             self.view = View {
                 cols,
                 ..View::default()
             };
         }
+        let was_read = self.view.read_in_full();
         let view = &mut self.view;
         view.rows = rows;
         view.page = page;
         view.top = view.top.min(rows.saturating_sub(page));
         if view.top <= view.read {
             view.read = view.read.max(rows.min(view.top + page));
+        }
+        if !was_read && view.read_in_full() {
+            self.last_key = None;
         }
     }
 
@@ -246,7 +253,6 @@ pub(super) fn intercept(
         let rested = !counts || state.approvals.keys_rested(read_at);
         return (!must_rest || rested).then_some(event);
     }
-    state.approvals.rest_keys(read_at);
     match event {
         TerminalEvent::Key(key) if is_ctrl_c(&key) => {
             state.approvals.queue.clear();
@@ -270,10 +276,7 @@ pub(super) fn intercept(
 }
 
 /// Draws the oldest prompt over the frame, or refuses every command when it could not be read.
-pub(super) fn render(frame: &mut Frame, state: &mut TuiState, theme: &Theme, now: Instant) {
-    if !state.approvals.queue.is_empty() {
-        state.approvals.rest_keys(now);
-    }
+pub(super) fn render(frame: &mut Frame, state: &mut TuiState, theme: &Theme) {
     state.approvals.drop_abandoned();
     let waiting = state.approvals.queue.len();
     let Some(prompt) = state.approvals.queue.front_mut() else {

@@ -129,7 +129,7 @@ async fn a_stop_gives_back_every_redirect_once() {
     let (_events, mut lane) = mpsc::unbounded_channel();
     let mut task = Some(tokio::spawn(std::future::pending()));
 
-    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane).await;
+    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane, Instant::now()).await;
     assert!(app.running && !state.processing);
     assert_eq!(
         queue_draft(&app).as_deref(),

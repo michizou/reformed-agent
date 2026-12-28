@@ -273,6 +273,7 @@ pub async fn run(mut app: App) -> Result<(), AgentError> {
                                 &mut state,
                                 &mut active_agent_task,
                                 &mut tui.stream_events,
+                                read_at,
                             )
                             .await;
                             needs_redraw = true;
@@ -488,16 +489,18 @@ const STOP_GRACE: Duration = Duration::from_secs(1);
 /// stops the work.
 const STOP_COOLDOWN: Duration = Duration::from_secs(1);
 
-/// Ctrl+C: stops a running turn, or exits when nothing runs and nothing was stopped just now.
+/// Ctrl+C, read at `read_at`: stops a running turn, or exits when nothing runs and nothing was
+/// stopped just before it.
 async fn handle_ctrl_c(
     app: &mut App,
     state: &mut TuiState,
     active_agent_task: &mut Option<JoinHandle<()>>,
     stream_events: &mut mpsc::UnboundedReceiver<Event>,
+    read_at: Instant,
 ) {
     let pressed_again = state
         .stopped_at
-        .is_some_and(|stopped| stopped.elapsed() < STOP_COOLDOWN);
+        .is_some_and(|stopped| read_at.saturating_duration_since(stopped) < STOP_COOLDOWN);
     if stop_running_turn(app, state, active_agent_task, stream_events).await {
         state.stopped_at = Some(Instant::now());
     } else if pressed_again {

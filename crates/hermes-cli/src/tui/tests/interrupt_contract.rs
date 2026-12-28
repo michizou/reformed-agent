@@ -275,12 +275,12 @@ async fn ctrl_c_during_a_later_reply_keeps_the_tool_round_and_only_a_later_press
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane).await;
+    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane, Instant::now()).await;
     assert!(app.running && task.is_none() && !state.processing);
     assert!(state.status_message.is_empty());
     // A double press, or a held key.
     for _ in 0..2 {
-        handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane).await;
+        handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane, Instant::now()).await;
         assert!(app.running);
         assert!(state.status_message.contains("press Ctrl+C to exit"));
     }
@@ -303,9 +303,13 @@ async fn ctrl_c_during_a_later_reply_keeps_the_tool_round_and_only_a_later_press
     );
 
     assert!(state.stopped_at.is_none(), "a new turn ends the wait");
-    state.stopped_at = Instant::now().checked_sub(STOP_COOLDOWN);
-    handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane).await;
-    assert!(!app.running);
+    // A press counts from when it was read, however late it is handled.
+    let stopped = Instant::now().checked_sub(2 * STOP_COOLDOWN).unwrap();
+    for (pause, runs) in [(STOP_COOLDOWN / 2, true), (STOP_COOLDOWN, false)] {
+        state.stopped_at = Some(stopped);
+        handle_ctrl_c(&mut app, &mut state, &mut task, &mut lane, stopped + pause).await;
+        assert_eq!(app.running, runs, "{pause:?}");
+    }
 }
 
 #[tokio::test]
@@ -500,6 +504,14 @@ async fn ctrl_c_during_a_slash_command_stops_it_and_keeps_other_input() {
         assert!(held.is_empty());
         assert!(input.try_recv().is_err());
     }
+
+    // Any other key waits for the interface.
+    assert!(sender.send((key(KeyCode::Char('a'), KeyModifiers::NONE), read_at)).is_ok());
+    let mut stopped_at = None;
+    let ready = std::future::ready(());
+    run_command_until_stopped(ready, &stop, &mut input, &mut held, &mut stopped_at).await;
+    assert!(stopped_at.is_none());
+    assert_eq!(held.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

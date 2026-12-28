@@ -40,11 +40,11 @@ impl Screen {
 
     /// Draws a frame, which reaches the screen at once, and returns its rows.
     fn draw(&mut self) -> Vec<String> {
-        let (state, now) = (&mut self.state, self.now);
+        let state = &mut self.state;
         self.terminal
-            .draw(|frame| render(frame, state, &Theme::default_theme(), now))
+            .draw(|frame| render(frame, state, &Theme::default_theme()))
             .unwrap();
-        state.approvals.shown(now);
+        state.approvals.shown(self.now);
         let buffer = self.terminal.backend().buffer();
         buffer
             .content()
@@ -245,6 +245,36 @@ fn a_key_read_before_the_prompt_was_shown_does_not_start_the_rest() {
 }
 
 #[test]
+fn a_key_read_before_the_frame_that_allows_a_choice_does_not_choose() {
+    // Each key is read whilst the interface stands still, a rest before the frame below.
+    let tab_from_before = |screen: &mut Screen| {
+        let drawn = screen.now;
+        screen.now -= REST;
+        screen.press_after(Duration::ZERO, KeyCode::Tab);
+        assert!(screen.shows("▶ Refuse"));
+        screen.now = drawn;
+        screen.press(KeyCode::Tab);
+    };
+
+    // The last rows were not on the screen yet.
+    let mut screen = Screen::new(48, 12);
+    let _answered = screen.ask_command(&vec!["chmod 777 x"; 10].join("\n"));
+    assert!(screen.shows("Read 8 of 15"));
+    screen.press(KeyCode::PageDown);
+    screen.now += 4 * REST;
+    assert!(screen.shows("Tab choose"));
+    tab_from_before(&mut screen);
+    assert!(screen.shows("▶ Allow once"));
+
+    // The screen still said Allow once, so this Tab was meant to refuse.
+    screen.now += 4 * REST;
+    screen.terminal.backend_mut().resize(80, 24);
+    assert!(screen.shows("▶ Refuse"));
+    tab_from_before(&mut screen);
+    assert!(screen.shows("▶ Allow once"));
+}
+
+#[test]
 fn a_key_with_a_modifier_does_not_answer() {
     let mut screen = Screen::new(80, 24);
     let mut answered = screen.ask_command(COMMAND);
@@ -298,6 +328,7 @@ fn requests_queue_and_each_needs_its_own_answer() {
     assert!(screen.shows("chmod 777 first"));
     assert!(!screen.shows("chmod 777 second"));
     screen.press(KeyCode::Tab);
+    screen.draw();
     screen.press(KeyCode::Enter);
     assert_eq!(outcome(&mut first), "allowed");
 
