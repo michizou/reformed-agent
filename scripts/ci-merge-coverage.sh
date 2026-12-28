@@ -22,7 +22,7 @@ awk -F'[:,]' '
     return high > 18446744073 || (high == 18446744073 && low > 709551615)
   }
   function add(a, b,    high, low) {
-    if (b !~ /^[0-9]+$/ || length(b) > 20) invalid()
+    if (length(b) > 20) invalid()
     if (length(a) < 16 && length(b) < 16) return sprintf("%.0f", a + b)
     a = "000000000" a
     b = "000000000" b
@@ -42,7 +42,10 @@ awk -F'[:,]' '
     file = $0
     if (!(file in last)) { files[++count] = file; last[file] = 0 }
   }
+  $0 == "end_of_record" { file = "" }
   $1 == "DA" {
+    # The Rust reader expects exactly a positive line number and a u64 count.
+    if (!file || $0 !~ /^DA:[1-9][0-9]*,[0-9]+$/ || $2 > 4294967295) invalid()
     hits[file, $2] = add(hits[file, $2], $3)
     if ($2 + 0 > last[file]) last[file] = $2 + 0
   }

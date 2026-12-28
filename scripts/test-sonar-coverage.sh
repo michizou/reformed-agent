@@ -80,6 +80,11 @@ printf '%s\n' 'SF:src/lib.rs' end_of_record > half-2/coverage-rust.lcov
 if bash -e join 2>error; then exit 1; fi
 printf '%s\n' 'SF:src/lib.rs' 'DA:2,1' > half-2/coverage-rust.lcov
 if bash -e join 2>error; then exit 1; fi
-echo end_of_record >> half-2/coverage-rust.lcov
+for bad in 'DA:1,2,extra' 'DA:1:2' 'DA:2,3:4' 'DA:0,1' 'DA:4294967296,1'; do
+    printf '%s\n' 'SF:src/lib.rs' "$bad" end_of_record > half-2/coverage-rust.lcov
+    if bash -e join 2>error; then exit 1; fi
+    [[ ! -s coverage-rust.lcov ]]
+done
+printf '%s\n' 'SF:src/lib.rs' 'DA:2,1' end_of_record > half-2/coverage-rust.lcov
 bash -e join
 printf '%s\n' 'SF:src/lib.rs' 'DA:2,1' 'DA:3,1' end_of_record | cmp - coverage-rust.lcov

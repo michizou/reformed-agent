@@ -178,13 +178,18 @@ for edit in '.jobs[10].steps[0].conclusion="skipped"' '.jobs[10].steps[1].conclu
 done
 # A verified merge report works even if the head alone would be stale.
 # A partial file, a reader record or a miss must fall through to live coverage.
-awk '
-    { sub(/\r$/, "") }
-    /^        id: reuse$/ { step = 1 }
-    step && /^        run: \|$/ { body = 1; next }
-    body && NF && !/^          / { exit }
-    body { sub(/^          /, ""); print }
-' .github/workflows/ci-ready.yml > "$tmp/reuse"
+for id in reuse join; do
+    awk -v id="$id" '
+        { sub(/\r$/, "") }
+        $0 == "        id: " id { step = 1 }
+        step && /^        run: \|$/ { body = 1; next }
+        body && NF && !/^          / { exit }
+        body { sub(/^          /, ""); print }
+    ' .github/workflows/ci-ready.yml > "$tmp/$id"
+    test -s "$tmp/$id"
+done
+mkdir "$tmp/scripts"
+cp scripts/ci-merge-coverage.sh "$tmp/scripts/"
 (
     cd "$tmp"
     export IS_DRAFT=false WORKSPACE_RUN=123
@@ -192,13 +197,29 @@ awk '
     : > "$GITHUB_OUTPUT"
     bash -eo pipefail reuse
     grep -qx 'reused=true' "$GITHUB_OUTPUT"
-    cmp fixture.lcov coverage-rust.lcov
-    rm coverage-rust.lcov
+    cmp fixture.lcov coverage-whole.lcov
+    mkdir half-1 half-2
+    # A complete report from either or both jobs must contribute exactly once.
+    for first in whole rust; do
+        for second in whole rust; do
+            cp coverage-whole.lcov "half-1/coverage-$first.lcov"
+            cp coverage-whole.lcov "half-2/coverage-$second.lcov"
+            bash -eo pipefail join
+            if [[ $first-$second == rust-rust ]]; then
+                grep -Fxq 'DA:1,2' coverage-rust.lcov
+            else
+                cmp fixture.lcov coverage-rust.lcov
+            fi
+            rm "half-1/coverage-$first.lcov" "half-2/coverage-$second.lcov" coverage-rust.lcov
+        done
+    done
+    rm coverage-whole.lcov
     : > "$GITHUB_OUTPUT"
-    for invalid in 'SF:src/lib.rs' 'SF:.github/sonar/main.rs\nDA:1,1\nend_of_record'; do
+    for invalid in 'SF:src/lib.rs' 'SF:.github/sonar/main.rs\nDA:1,1\nend_of_record' \
+        'SF:src/lib.rs\nDA:1,2,extra\nend_of_record'; do
         printf '%b\n' "$invalid" > fixture.lcov
-        bash -eo pipefail reuse
-        [[ ! -s $GITHUB_OUTPUT && ! -e coverage-rust.lcov ]]
+        bash -eo pipefail reuse 2>error
+        [[ ! -s $GITHUB_OUTPUT && ! -s coverage-whole.lcov ]]
     done
 )
 export WORKFLOW=ci-arm64
@@ -225,7 +246,7 @@ test -s "$tmp/fallback"
 (
     cd "$tmp"
     export GITHUB_ENV="$tmp/env"
-    mkdir -p scripts target/debug/deps
+    mkdir -p target/debug/deps
     cat > scripts/ci-install-build-deps.sh <<'INSTALLER'
 test "$1" = mold && test "$INSTALL" = ok
 INSTALLER

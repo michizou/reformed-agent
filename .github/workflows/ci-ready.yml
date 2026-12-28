@@ -253,8 +253,8 @@ jobs:
       # has the head's own tree, or the base moved only on paths the Rust suite
       # never reads, take that report rather than run it again. Reader records
       # (.github/sonar) are not Codecov's, so such a report is measured afresh, as
-      # is any failure to find, fetch or check one. A half that reuses the whole
-      # report covers the same lines once joined, whatever the other half did.
+      # is any failure to find, fetch or check one. Keep a complete report
+      # distinct from a slice so its hits are counted only once.
       - name: Reuse draft or Sonar PR coverage of this exact tree
         id: reuse
         # Only a run of this same pull request counts: a head SHA alone can also
@@ -277,8 +277,7 @@ jobs:
             # Ignore truncated reports and extra records from the Sonar reader.
             if [[ -f $report && ! -L $report ]] && grep -q '^SF:.' "$report" &&
               grep -qE '^DA:[0-9]+,[0-9]+' "$report" && ! grep -q '^SF:\.github/sonar/' "$report" &&
-              [[ $(tail -n 1 "$report") == end_of_record ]]; then
-              mv "$report" coverage-rust.lcov
+              bash scripts/ci-merge-coverage.sh "$report" > coverage-whole.lcov; then
               echo 'reused=true' >> "$GITHUB_OUTPUT"
               echo "Reused the report of coverage run $run for $HEAD_SHA${reuse_note}." >> "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -406,7 +405,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-rust-${{ matrix.half }}
-          path: coverage-rust.lcov
+          path: ${{ steps.reuse.outputs.reused == 'true' && 'coverage-whole.lcov' || 'coverage-rust.lcov' }}
           if-no-files-found: error
           retention-days: 1
 
@@ -444,8 +443,17 @@ jobs:
           name: coverage-rust-2
           path: half-2
       - name: Join the halves
+        id: join
         if: env.RUN_RUST == 'true'
-        run: bash scripts/ci-merge-coverage.sh half-1/coverage-rust.lcov half-2/coverage-rust.lcov > coverage-rust.lcov
+        run: |
+          # Each download can independently reuse a full report or run a slice.
+          for whole in half-{1,2}/coverage-whole.lcov; do
+            if [[ -s $whole ]]; then
+              cp "$whole" coverage-rust.lcov
+              exit 0
+            fi
+          done
+          bash scripts/ci-merge-coverage.sh half-1/coverage-rust.lcov half-2/coverage-rust.lcov > coverage-rust.lcov
       - name: Keep the coverage report for Codecov and SonarCloud
         if: env.RUN_RUST == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
