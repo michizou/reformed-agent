@@ -818,7 +818,14 @@ fn pty_command(script_body: &str) -> Result<TokioCommand, AgentError> {
         cmd.arg("-e")
             .arg("-c")
             .arg(format!("{restore_shell}{script_body}"))
-            .env("SHELL", "/bin/sh");
+            .env(
+                "SHELL",
+                if cfg!(target_os = "android") {
+                    "/system/bin/sh"
+                } else {
+                    "/bin/sh"
+                },
+            );
         Ok(cmd)
     }
 }

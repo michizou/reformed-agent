@@ -64,8 +64,11 @@ static CRON_PROMPT_BLOCK_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLo
 
 const DEFAULT_SCRIPT_TIMEOUT_SECS: u64 = 120;
 /// Runs inline scripts and `.sh`/`.bash` files when no shell is configured.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 const DEFAULT_SCRIPT_SHELL: &str = "/bin/bash";
+/// Android has no `/bin/bash`; Termux provides `bash` on PATH.
+#[cfg(target_os = "android")]
+const DEFAULT_SCRIPT_SHELL: &str = "bash";
 /// Windows has no `/bin/bash`, and it searches its system folder before PATH,
 /// where WSL can install a `bash.exe`; so take `sh` from PATH (Git for Windows
 /// or MSYS2), as the local terminal backend does.
