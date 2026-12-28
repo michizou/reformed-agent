@@ -112,7 +112,9 @@ use hermes_gateway::platforms::homeassistant::{HomeAssistantAdapter, HomeAssista
 #[cfg(feature = "gateway-matrix")]
 use hermes_gateway::platforms::matrix::{MatrixAdapter, MatrixConfig};
 #[cfg(feature = "gateway-mattermost")]
-use hermes_gateway::platforms::mattermost::{MattermostAdapter, MattermostConfig};
+use hermes_gateway::platforms::mattermost::{
+    MattermostAdapter, MattermostConfig, MattermostInboundPolicy,
+};
 #[cfg(feature = "gateway-ntfy")]
 use hermes_gateway::platforms::ntfy::{NtfyAdapter, NtfyConfig};
 #[cfg(feature = "gateway-qqbot")]
