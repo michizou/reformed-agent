@@ -229,18 +229,25 @@ fn a_link_in_place_of_a_collected_file_is_not_followed() {
 fn backup_does_not_descend_into_a_directory_link() {
     let home = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(home.path(), home.path().join("loop")).unwrap();
+    std::fs::create_dir(home.path().join("sub")).unwrap();
+    std::os::unix::fs::symlink("missing", home.path().join("sub/link")).unwrap();
     std::fs::write(home.path().join("keep"), "saved").unwrap();
     let _socket = std::os::unix::net::UnixListener::bind(home.path().join("gateway.sock")).unwrap();
     let mut tar = tar::Builder::new(Vec::new());
-    append_home(&mut tar, home.path()).unwrap();
+    // The socket is left out too, but it is not a link.
+    assert_eq!(append_home(&mut tar, home.path()).unwrap(), 2);
     let bytes = tar.into_inner().unwrap();
     let mut archive = tar::Archive::new(&bytes[..]);
-    let names: Vec<_> = archive
+    let mut names: Vec<_> = archive
         .entries()
         .unwrap()
         .map(|entry| entry.unwrap().path().unwrap().into_owned())
         .collect();
-    assert_eq!(names, [Path::new("hermes"), Path::new("hermes/keep")]);
+    names.sort();
+    assert_eq!(
+        names,
+        ["hermes", "hermes/keep", "hermes/sub"].map(Path::new)
+    );
 }
 
 #[cfg(windows)]
@@ -261,7 +268,7 @@ fn backup_skips_a_junction_to_another_directory() {
     assert!(status.success());
     let check = || {
         let mut tar = tar::Builder::new(Vec::new());
-        append_home(&mut tar, home.path()).unwrap();
+        assert_eq!(append_home(&mut tar, home.path()).unwrap(), 1);
         let bytes = tar.into_inner().unwrap();
         assert_eq!(tar::Archive::new(&bytes[..]).entries().unwrap().count(), 1);
     };

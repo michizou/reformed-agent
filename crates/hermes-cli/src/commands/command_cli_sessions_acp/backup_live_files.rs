@@ -145,15 +145,20 @@ fn check_side_files(database: &Path) -> io::Result<bool> {
 /// Archives `hermes_dir` as `hermes/`, leaving out the files that mark a running process and
 /// `state-snapshots`: up to 20 local copies of the home's state that `/backup snapshot` keeps,
 /// which would make each archive about 20 times larger, and the archive is itself a copy of that
-/// state.
+/// state. Gives how many links it left out.
 pub(in crate::commands) fn append_home<W: Write>(
     tar: &mut tar::Builder<W>,
     hermes_dir: &Path,
-) -> io::Result<()> {
+) -> io::Result<usize> {
     append_folder(tar, Path::new(CLI_BACKUP_HERMES_PREFIX), hermes_dir)
 }
 
-fn append_folder<W: Write>(tar: &mut tar::Builder<W>, name: &Path, dir: &Path) -> io::Result<()> {
+fn append_folder<W: Write>(
+    tar: &mut tar::Builder<W>,
+    name: &Path,
+    dir: &Path,
+) -> io::Result<usize> {
+    let mut links = 0;
     tar.append_dir(name, dir)?;
     let at_root = name == Path::new(CLI_BACKUP_HERMES_PREFIX);
     for entry in std::fs::read_dir(dir)? {
@@ -169,12 +174,13 @@ fn append_folder<W: Write>(tar: &mut tar::Builder<W>, name: &Path, dir: &Path) -
             use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
             if entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 eprintln!("Skipping link or junction {path:?}");
+                links += 1;
                 continue;
             }
         }
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            append_folder(tar, &name, &path)?;
+            links += append_folder(tar, &name, &path)?;
         } else if kind.is_file() {
             let relative = name
                 .strip_prefix(CLI_BACKUP_HERMES_PREFIX)
@@ -184,9 +190,10 @@ fn append_folder<W: Write>(tar: &mut tar::Builder<W>, name: &Path, dir: &Path) -
             }
         } else {
             eprintln!("Skipping link or special file {path:?}");
+            links += usize::from(kind.is_symlink());
         }
     }
-    Ok(())
+    Ok(links)
 }
 
 /// Archives the file at `path` as `name`, a database as SQLite copies it, so that the copy holds

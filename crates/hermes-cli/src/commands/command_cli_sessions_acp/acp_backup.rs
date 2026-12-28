@@ -632,7 +632,7 @@ pub async fn handle_cli_backup(output: Option<String>) -> Result<(), hermes_core
     println!("Backing up {} -> {}", hermes_dir.display(), out);
 
     let target = std::path::absolute(&out)?;
-    let (size, external_count) = tokio::task::spawn_blocking(move || {
+    let (size, external_count, links) = tokio::task::spawn_blocking(move || {
         let parent = target.parent().unwrap_or(&target);
         if parent
             .canonicalize()?
@@ -645,7 +645,7 @@ pub async fn handle_cli_backup(output: Option<String>) -> Result<(), hermes_core
         let staged = tempfile::NamedTempFile::new_in(parent)?;
         let enc = flate2::write::GzEncoder::new(staged, flate2::Compression::default());
         let mut tar = tar::Builder::new(enc);
-        append_home(&mut tar, &hermes_dir)
+        let links = append_home(&mut tar, &hermes_dir)
             .map_err(|e| hermes_core::AgentError::Io(format!("Tar error: {}", e)))?;
         let home_dir = crate::account_home().unwrap_or_else(|| PathBuf::from("."));
         let external_files = collect_memory_provider_external_backup_files(&hermes_dir, &home_dir);
@@ -661,12 +661,17 @@ pub async fn handle_cli_backup(output: Option<String>) -> Result<(), hermes_core
         let size = staged.as_file().metadata()?.len();
         staged.as_file().sync_all()?;
         staged.persist(&target).map_err(|e| e.error)?;
-        Ok((size, external_files.len()))
+        Ok((size, external_files.len(), links))
     })
     .await
     .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))?;
 
-    println!("Backup complete: {} ({} KB)", out, size / 1024);
+    let left_out = if links == 0 {
+        String::new()
+    } else {
+        format!(". {links} link(s) were left out, so what they point to is not in the archive.")
+    };
+    println!("Backup complete: {} ({} KB){left_out}", out, size / 1024);
     if external_count != 0 {
         println!("Included {external_count} memory-provider file(s) stored outside HERMES_HOME.");
     }

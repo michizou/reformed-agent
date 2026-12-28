@@ -1159,7 +1159,9 @@ async fn offline_backup_and_import_round_trip_a_disposable_profile() {
     .expect("backup timed out")
     .unwrap();
     assert!(backup.status.success(), "{backup:?}");
-    assert!(String::from_utf8_lossy(&backup.stdout).contains("Backup complete"));
+    let stdout = String::from_utf8_lossy(&backup.stdout);
+    assert!(stdout.contains("Backup complete"), "{stdout}");
+    assert!(!stdout.contains("left out"), "{stdout}");
     assert!(archive.is_file());
 
     let restored = tokio::time::timeout(
@@ -1264,6 +1266,28 @@ async fn offline_import_lists_home_files_left_out_because_of_links() {
         assert_eq!(std::fs::read(entry.unwrap().path()).unwrap(), b"{}");
     }
     assert_eq!(std::fs::read(home.join("notes.txt")).unwrap(), b"archived");
+
+    let backup = tokio::time::timeout(
+        Duration::from_secs(15),
+        isolated_hermes(sandbox.path())
+            .arg("backup")
+            .arg(sandbox.path().join("linked.tar.gz"))
+            .output(),
+    )
+    .await
+    .expect("backup timed out")
+    .unwrap();
+    assert!(backup.status.success(), "{backup:?}");
+    let stdout = String::from_utf8_lossy(&backup.stdout);
+    let last = stdout
+        .lines()
+        .find(|line| line.starts_with("Backup complete: "))
+        .unwrap();
+    let left_out = format!(
+        " KB). {} link(s) were left out, so what they point to is not in the archive.",
+        expected.len()
+    );
+    assert!(last.ends_with(&left_out), "{stdout}");
 }
 
 #[tokio::test]
