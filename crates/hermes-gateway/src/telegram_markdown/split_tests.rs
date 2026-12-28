@@ -48,7 +48,11 @@ fn bold_text_and_links_stay_whole() {
     assert_splits(&[
         ("aa **b c** dd", 8, &["aa ", "**b c** ", "dd"]),
         ("aa **b c** dd", 12, &["aa **b c** ", "dd"]),
-        ("aa [b c](http://x) d", 18, &["aa ", "[b c](http://x) d"]),
+        (
+            "aa [b c](http://x.y) d",
+            20,
+            &["aa ", "[b c](http://x.y) d"],
+        ),
     ]);
 }
 
