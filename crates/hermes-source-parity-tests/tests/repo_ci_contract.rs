@@ -430,9 +430,8 @@ fn joined_coverage_halves_keep_every_line_and_refuse_a_cut_off_report() {
     );
     assert!(joined.stderr.is_empty());
     // Each half can be valid even when their sum needs 65 bits.
-    let capped = join(
-        "SF:a.rs\nDA:313,18446744073709551614\nDA:314,18446744073709551615\nend_of_record",
-    );
+    let capped =
+        join("SF:a.rs\nDA:313,18446744073709551614\nDA:314,18446744073709551615\nend_of_record");
     assert!(capped.status.success(), "{capped:?}");
     assert_eq!(
         String::from_utf8(capped.stdout).unwrap(),
