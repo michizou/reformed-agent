@@ -770,13 +770,9 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                                     "Δtools active={}",
                                     state.active_tools.len()
                                 ));
-                                let transcript_args = extra
-                                    .get("args_excerpt")
-                                    .or_else(|| extra.get("args_preview"))
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim();
-                                state.record_live_tool_start(&tool, transcript_args);
+                                if !tool.is_empty() {
+                                    state.record_live_tool_start(&tool);
+                                }
                             }
                             "tool_complete" => {
                                 let tool = extra
@@ -807,13 +803,9 @@ fn process_stream_lane_event(app: &mut App, state: &mut TuiState, event: Event) 
                                         ));
                                     }
                                 }
-                                let transcript_result = extra
-                                    .get("result_excerpt")
-                                    .or_else(|| extra.get("result_preview"))
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim();
-                                state.record_live_tool_complete(&tool, transcript_result);
+                                if !tool.is_empty() {
+                                    state.record_live_tool_complete(&tool);
+                                }
                             }
                             "status" => {
                                 let event_type = extra

@@ -13,7 +13,9 @@ fn append_transcript_message_lines(
     styles: &crate::theme::ResolvedStyles,
     colors: &crate::theme::RatatuiColors,
     divider: &str,
+    wrap_width: u16,
 ) {
+    let text_cols = transcript_text_cols(wrap_width, 4);
     // Hide internal orchestration/system payloads from the chat transcript.
     if matches!(msg.role, hermes_core::MessageRole::System) {
         return;
@@ -49,7 +51,8 @@ fn append_transcript_message_lines(
     if let Some(content) = msg.content.as_deref() {
         match msg.role {
             hermes_core::MessageRole::Assistant => {
-                let assistant_lines = render_assistant_markdown_lines(content, styles, colors);
+                let assistant_lines =
+                    render_assistant_markdown_lines(content, styles, colors, text_cols);
                 lines.extend(collapse_render_lines_with_notice(
                     assistant_lines,
                     max_assistant_render_lines(),
@@ -73,7 +76,7 @@ fn append_transcript_message_lines(
                         .bg(colors.background),
                 )]));
                 for line in all_lines.iter().take(shown) {
-                    for segment in hard_wrap_segments(line, TRANSCRIPT_CONTENT_WRAP_COLS) {
+                    for segment in hard_wrap_segments(line, text_cols) {
                         lines.push(render_inline_with_code(
                             "    ",
                             &segment,
@@ -95,7 +98,7 @@ fn append_transcript_message_lines(
             }
             _ => {
                 for line in content.lines() {
-                    for segment in hard_wrap_segments(line, TRANSCRIPT_CONTENT_WRAP_COLS) {
+                    for segment in hard_wrap_segments(line, text_cols) {
                         lines.push(render_inline_with_code(
                             "    ",
                             &segment,
@@ -174,7 +177,10 @@ fn append_live_transcript_lines(
     styles: &crate::theme::ResolvedStyles,
     colors: &crate::theme::RatatuiColors,
     divider: &str,
+    wrap_width: u16,
 ) {
+    let text_cols = transcript_text_cols(wrap_width, 4);
+    let thinking_cols = transcript_text_cols(wrap_width, 6);
     if !lines.is_empty() {
         lines.push(Line::from(String::new()));
     }
@@ -203,9 +209,7 @@ fn append_live_transcript_lines(
                     dim.add_modifier(Modifier::ITALIC),
                 )]));
                 for line in trimmed.lines() {
-                    for segment in
-                        hard_wrap_segments(line.trim_end(), TRANSCRIPT_CONTENT_WRAP_COLS)
-                    {
+                    for segment in hard_wrap_segments(line.trim_end(), thinking_cols) {
                         lines.push(Line::from(Span::styled(
                             format!("      {segment}"),
                             dim.add_modifier(Modifier::ITALIC),
@@ -214,55 +218,24 @@ fn append_live_transcript_lines(
                 }
             }
             LiveTranscriptEntry::Text(text) => {
-                let rendered = render_assistant_markdown_lines(text, styles, colors);
+                let rendered = render_assistant_markdown_lines(text, styles, colors, text_cols);
                 lines.extend(tail_render_lines_with_notice(
                     rendered,
                     MAX_STREAM_RENDER_LINES,
                     colors,
                 ));
             }
-            LiveTranscriptEntry::ToolStart {
-                tool,
-                args_preview,
-            } => {
-                let summary = if args_preview.trim().is_empty() {
-                    tool.clone()
-                } else {
-                    format!("{} {}", tool, args_preview.trim())
-                };
-                for (idx, segment) in hard_wrap_segments(&summary, TRANSCRIPT_CONTENT_WRAP_COLS)
-                    .into_iter()
-                    .enumerate()
-                {
-                    let prefix = if idx == 0 { "    ↳ " } else { "      " };
-                    lines.push(Line::from(vec![
-                        Span::styled(prefix, dim),
-                        Span::styled(segment, styles.tool_call),
-                    ]));
-                }
+            LiveTranscriptEntry::ToolStart(tool) => {
+                lines.push(Line::from(vec![
+                    Span::styled("    ↳ ", dim),
+                    Span::styled(tool.clone(), styles.tool_call),
+                ]));
             }
-            LiveTranscriptEntry::ToolComplete {
-                tool,
-                result_preview,
-            } => {
+            LiveTranscriptEntry::ToolComplete(tool) => {
                 lines.push(Line::from(vec![
                     Span::styled("    ✓ ", dim),
                     Span::styled(tool.clone(), styles.tool_call),
                 ]));
-                let trimmed = result_preview.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                for line in trimmed.lines() {
-                    for segment in
-                        hard_wrap_segments(line.trim_end(), TRANSCRIPT_CONTENT_WRAP_COLS)
-                    {
-                        lines.push(Line::from(vec![
-                            Span::styled("      ", dim),
-                            Span::styled(segment, styles.tool_result),
-                        ]));
-                    }
-                }
             }
         }
     }
@@ -284,11 +257,11 @@ fn build_transcript_lines(
     state: &mut TuiState,
     styles: &crate::theme::ResolvedStyles,
     colors: &crate::theme::RatatuiColors,
-    content_width: u16,
+    wrap_width: u16,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut rendered_messages = 0usize;
-    let divider = transcript_divider(content_width);
+    let divider = transcript_divider(wrap_width);
 
     for (msg_idx, msg) in messages.iter().enumerate() {
         append_transcript_message_lines(
@@ -300,12 +273,13 @@ fn build_transcript_lines(
             styles,
             colors,
             &divider,
+            wrap_width,
         );
     }
 
     // Streaming live transcript (partial assistant response, reasoning and tools)
     if !state.live_transcript.is_empty() {
-        append_live_transcript_lines(&mut lines, state, styles, colors, &divider);
+        append_live_transcript_lines(&mut lines, state, styles, colors, &divider, wrap_width);
     } else if !state.stream_buffer.is_empty() {
         if !lines.is_empty() {
             lines.push(Line::from(String::new()));
@@ -317,7 +291,12 @@ fn build_transcript_lines(
                 styles.assistant_label.add_modifier(Modifier::BOLD),
             ),
         ]));
-        let stream_lines = render_assistant_markdown_lines(&state.stream_buffer, styles, colors);
+        let stream_lines = render_assistant_markdown_lines(
+            &state.stream_buffer,
+            styles,
+            colors,
+            transcript_text_cols(wrap_width, 4),
+        );
         lines.extend(tail_render_lines_with_notice(
             stream_lines,
             MAX_STREAM_RENDER_LINES,
