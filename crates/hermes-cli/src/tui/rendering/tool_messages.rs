@@ -32,7 +32,7 @@ fn sanitize_tool_line(raw: &str) -> String {
     } else {
         raw.to_string()
     };
-    truncate_chars(&sanitized, max_tool_output_line_chars())
+    truncate_display_width(&sanitized, max_tool_output_line_chars())
 }
 
 fn finalize_tool_message_lines(raw_lines: Vec<String>) -> Vec<String> {

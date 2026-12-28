@@ -22,7 +22,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect, colors: &crate::theme
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            truncate_chars(&chrome, available),
+            truncate_display_width(&chrome, available),
             Style::default()
                 .fg(colors.status_bar_text)
                 .bg(colors.status_bar_bg)
@@ -86,7 +86,7 @@ fn render_live_details(
                     .bg(colors.background),
             ),
             Span::styled(
-                truncate_chars(current_model, area.width.saturating_sub(10) as usize),
+                truncate_display_width(current_model, area.width.saturating_sub(10) as usize),
                 Style::default()
                     .fg(colors.status_bar_text)
                     .bg(colors.background),
@@ -205,7 +205,7 @@ fn render_live_details(
                 state.stream_chunk_count,
                 state.stream_char_count,
                 state.processing_phase_progress,
-                truncate_chars(
+                truncate_display_width(
                     if state.processing_phase_label.is_empty() {
                         state.processing_phase.as_str()
                     } else {
@@ -220,7 +220,7 @@ fn render_live_details(
             rows.push(Line::from(vec![Span::styled(
                 format!(
                     " ⚠ fallback active: {}",
-                    truncate_chars(&state.degraded_notes.join(" | "), 120)
+                    truncate_display_width(&state.degraded_notes.join(" | "), 120)
                 ),
                 Style::default()
                     .fg(colors.status_bar_warn)
@@ -238,7 +238,7 @@ fn render_live_details(
                     .bg(colors.background),
             ),
             Span::styled(
-                truncate_chars(&state.active_tools.join(", "), 120),
+                truncate_display_width(&state.active_tools.join(", "), 120),
                 Style::default()
                     .fg(colors.status_bar_strong)
                     .bg(colors.background)
@@ -266,7 +266,7 @@ fn render_live_details(
                 if crate::commands::reasoning_full_enabled() {
                     state.live_thinking.clone()
                 } else {
-                    truncate_chars(&state.live_thinking, 140)
+                    truncate_display_width(&state.live_thinking, 140)
                 },
                 Style::default().fg(colors.accent).bg(colors.background),
             ),
@@ -304,7 +304,7 @@ fn render_live_details(
                 Style::default().fg(colors.accent).bg(colors.background),
             ),
             Span::styled(
-                truncate_chars(event, area.width.saturating_sub(8) as usize),
+                truncate_display_width(event, area.width.saturating_sub(8) as usize),
                 Style::default()
                     .fg(colors.status_bar_text)
                     .bg(colors.background),

@@ -1,3 +1,9 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InputVisualLine {
+    start: usize,
+    end: usize,
+}
+
 impl TuiState {
     /// Update auto-completion suggestions based on current input.
     #[cfg(test)]
@@ -44,8 +50,166 @@ impl TuiState {
         let before = &input[..clamped];
         let row = before.bytes().filter(|b| *b == b'\n').count();
         let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let col = input[line_start..clamped].chars().count();
+        let col = UnicodeWidthStr::width(&input[line_start..clamped]);
         (row, col)
+    }
+
+    fn composer_visual_lines(input: &str, width: usize) -> Vec<InputVisualLine> {
+        let width = width.max(1);
+        let mut lines = Vec::new();
+        let mut logical_start = 0usize;
+        loop {
+            let logical_end = input[logical_start..]
+                .find('\n')
+                .map(|offset| logical_start + offset)
+                .unwrap_or(input.len());
+            Self::wrap_logical_line(input, logical_start, logical_end, width, &mut lines);
+            if logical_end == input.len() {
+                break;
+            }
+            logical_start = logical_end + 1;
+        }
+        if lines.is_empty() {
+            lines.push(InputVisualLine { start: 0, end: 0 });
+        }
+        lines
+    }
+
+    fn wrap_logical_line(
+        input: &str,
+        start: usize,
+        end: usize,
+        width: usize,
+        lines: &mut Vec<InputVisualLine>,
+    ) {
+        let line = &input[start..end];
+        if line.is_empty() {
+            lines.push(InputVisualLine { start, end });
+            return;
+        }
+        let mut tokens: Vec<(usize, usize, usize, bool)> = Vec::new();
+        for (offset, grapheme) in line.grapheme_indices(true) {
+            let token_start = start + offset;
+            let token_end = token_start + grapheme.len();
+            let token_width = UnicodeWidthStr::width(grapheme);
+            let whitespace = grapheme.chars().all(char::is_whitespace);
+            if let Some(last) = tokens.last_mut() {
+                if last.3 == whitespace {
+                    last.1 = token_end;
+                    last.2 += token_width;
+                    continue;
+                }
+            }
+            tokens.push((token_start, token_end, token_width, whitespace));
+        }
+
+        let mut current_start = start;
+        let mut current_end = start;
+        let mut current_width = 0usize;
+        let mut has_line = false;
+        for (token_start, token_end, token_width, whitespace) in tokens {
+            if whitespace {
+                for (offset, grapheme) in input[token_start..token_end].grapheme_indices(true) {
+                    let g_start = token_start + offset;
+                    let g_end = g_start + grapheme.len();
+                    let g_width = UnicodeWidthStr::width(grapheme);
+                    if has_line && current_width + g_width > width {
+                        lines.push(InputVisualLine {
+                            start: current_start,
+                            end: g_start,
+                        });
+                        has_line = false;
+                        current_width = 0;
+                    }
+                    if !has_line {
+                        current_start = g_start;
+                        has_line = true;
+                    }
+                    current_end = g_end;
+                    current_width += g_width;
+                }
+                continue;
+            }
+            if has_line && current_width + token_width <= width {
+                current_end = token_end;
+                current_width += token_width;
+                continue;
+            }
+            if has_line {
+                lines.push(InputVisualLine {
+                    start: current_start,
+                    end: current_end,
+                });
+                has_line = false;
+                current_width = 0;
+            }
+            if token_width <= width {
+                current_start = token_start;
+                current_end = token_end;
+                current_width = token_width;
+                has_line = true;
+                continue;
+            }
+            for (offset, grapheme) in input[token_start..token_end].grapheme_indices(true) {
+                let g_start = token_start + offset;
+                let g_end = g_start + grapheme.len();
+                let g_width = UnicodeWidthStr::width(grapheme);
+                if has_line && current_width + g_width > width {
+                    lines.push(InputVisualLine {
+                        start: current_start,
+                        end: g_start,
+                    });
+                    has_line = false;
+                    current_width = 0;
+                }
+                if !has_line {
+                    current_start = g_start;
+                    has_line = true;
+                }
+                current_end = g_end;
+                current_width += g_width;
+            }
+        }
+        if has_line {
+            lines.push(InputVisualLine {
+                start: current_start,
+                end: current_end,
+            });
+        }
+    }
+
+    fn composer_visual_line_count(input: &str, width: usize) -> usize {
+        Self::composer_visual_lines(input, width).len().max(1)
+    }
+
+    fn composer_cursor_screen_row_col(
+        input: &str,
+        cursor_byte: usize,
+        width: usize,
+    ) -> (usize, usize) {
+        let clamped = Self::clamp_char_boundary(input, cursor_byte);
+        let lines = Self::composer_visual_lines(input, width);
+        let mut row = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            if line.start <= clamped {
+                row = idx;
+            } else {
+                break;
+            }
+        }
+        let line = lines[row];
+        let upto = clamped.min(line.end).max(line.start);
+        (row, UnicodeWidthStr::width(&input[line.start..upto]))
+    }
+
+    fn composer_wrapped_lines(&self, width: usize) -> Vec<Line<'static>> {
+        if self.input.is_empty() {
+            return vec![Line::from(String::new())];
+        }
+        Self::composer_visual_lines(&self.input, width)
+            .into_iter()
+            .map(|line| Line::from(self.input[line.start..line.end].to_string()))
+            .collect()
     }
 
     fn row_col_to_byte_offset(input: &str, row: usize, col: usize) -> usize {
@@ -68,10 +232,12 @@ impl TuiState {
             .map(|i| line_start + i)
             .unwrap_or(input.len());
         let mut byte = line_start;
-        for (taken, (idx, ch)) in input[line_start..line_end].char_indices().enumerate() {
-            if taken == col {
+        let mut display_col = 0usize;
+        for (idx, ch) in input[line_start..line_end].char_indices() {
+            if display_col >= col {
                 return line_start + idx;
             }
+            display_col += UnicodeWidthChar::width(ch).unwrap_or(0);
             byte = line_start + idx + ch.len_utf8();
         }
         byte.min(line_end)
@@ -106,33 +272,30 @@ impl TuiState {
         (self.status_message.clone(), persist)
     }
 
-    fn input_line_text(&self) -> Vec<Line<'static>> {
-        if self.input.is_empty() {
-            vec![Line::from(String::new())]
-        } else {
-            self.input
-                .split('\n')
-                .map(|line| Line::from(line.to_string()))
-                .collect()
-        }
-    }
-
     fn move_cursor_left(&mut self) {
         let at = Self::clamp_char_boundary(&self.input, self.cursor_position);
-        self.cursor_position = self.input[..at]
-            .char_indices()
-            .next_back()
-            .map(|(idx, _)| idx)
-            .unwrap_or(0);
+        self.cursor_position = self.prev_grapheme_start(at);
     }
 
     fn move_cursor_right(&mut self) {
         let at = Self::clamp_char_boundary(&self.input, self.cursor_position);
-        self.cursor_position = self.input[at..]
-            .chars()
+        self.cursor_position = self.next_grapheme_end(at);
+    }
+
+    fn prev_grapheme_start(&self, at: usize) -> usize {
+        self.input[..at]
+            .grapheme_indices(true)
+            .next_back()
+            .map(|(idx, _)| idx)
+            .unwrap_or(0)
+    }
+
+    fn next_grapheme_end(&self, at: usize) -> usize {
+        self.input[at..]
+            .grapheme_indices(true)
             .next()
-            .map(|ch| at + ch.len_utf8())
-            .unwrap_or(at);
+            .map(|(_, grapheme)| at + grapheme.len())
+            .unwrap_or(at)
     }
 
     fn move_cursor_vertical(&mut self, delta: isize) {
@@ -147,16 +310,18 @@ impl TuiState {
 
     fn delete_before_cursor(&mut self) {
         let at = Self::clamp_char_boundary(&self.input, self.cursor_position);
-        if let Some((prev, _)) = self.input[..at].char_indices().next_back() {
-            self.input.replace_range(prev..at, "");
-            self.cursor_position = prev;
+        let previous = self.prev_grapheme_start(at);
+        if previous < at {
+            self.input.replace_range(previous..at, "");
+            self.cursor_position = previous;
         }
     }
 
     fn delete_after_cursor(&mut self) {
         let at = Self::clamp_char_boundary(&self.input, self.cursor_position);
-        if let Some(ch) = self.input[at..].chars().next() {
-            self.input.replace_range(at..at + ch.len_utf8(), "");
+        let next = self.next_grapheme_end(at);
+        if next > at {
+            self.input.replace_range(at..next, "");
             self.cursor_position = at;
         }
     }
