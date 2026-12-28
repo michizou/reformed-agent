@@ -1117,6 +1117,15 @@ impl AgentLoop {
                         chunk
                     }
                     Err(err) => {
+                        if is_response_failed(&err) {
+                            self.settle_rejected_budget(&err)?;
+                            // Text already shown is not asked for again.
+                            if deltas_were_sent {
+                                return Err(err);
+                            }
+                            tracing::warn!("{err}; retrying without streaming");
+                            return Ok(StreamCollectOutcome::ResponseFailed);
+                        }
                         if !chunk_received {
                             self.settle_rejected_budget(&err)?;
                         }

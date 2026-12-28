@@ -338,3 +338,129 @@ async fn a_stream_interrupt_propagates_budget_charge_failure() {
         "expected budget charge failure on stream interrupt, got: {err}"
     );
 }
+
+/// A streamed turn against a Codex server that answers each request with the next of `replies`:
+/// its result, the text it showed and the model each request asked for.
+async fn codex_turn(
+    budget_root: &std::path::Path,
+    max_cost_usd: Option<f64>,
+    max_retries: u32,
+    replies: &[&str],
+) -> (Result<AgentResult, AgentError>, String, Vec<String>) {
+    let server = wiremock::MockServer::start().await;
+    for reply in replies {
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(*reply))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    let mut config = AgentConfig {
+        model: "openai:gpt-5.5".to_string(),
+        session_id: Some("fixture".into()),
+        skip_memory: true,
+        skip_context_files: true,
+        max_cost_usd,
+        ..AgentConfig::default()
+    };
+    config.retry.max_retries = max_retries;
+    config.retry.base_delay_ms = 0;
+    config.retry.max_delay_ms = 0;
+    config.retry.fallback_model = Some("openai:backup-model".to_string());
+    let _isolated = isolate_route_learning_home(&mut config);
+    let provider = CodexProvider::openai_pro("made-up-key", "gpt-5.5").with_base_url(server.uri());
+    let agent = AgentLoop::new(config, Arc::new(ToolRegistry::new()), Arc::new(provider))
+        .with_session_budget_root(budget_root.into());
+    let shown = Arc::new(std::sync::Mutex::new(String::new()));
+    let captured = Arc::clone(&shown);
+    let result = agent
+        .run_stream(
+            vec![Message::user("fabricated turn")],
+            None,
+            Some(Box::new(move |chunk| {
+                if let Some(text) = chunk.delta.and_then(|delta| delta.content) {
+                    captured.lock().unwrap().push_str(&text);
+                }
+            })),
+        )
+        .await;
+    let models = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| {
+            let body: serde_json::Value = request.body_json().unwrap();
+            body["model"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let shown = shown.lock().unwrap().clone();
+    (result, shown, models)
+}
+
+/// Nothing was charged, and no unconfirmed charge is left to refuse the next request.
+fn assert_budget_is_settled(budget_root: &std::path::Path) {
+    let store = crate::SessionPersistence::new(budget_root);
+    assert_eq!(store.session_spend_usd("fixture").unwrap(), 0.0);
+    store.begin_budget_request("fixture").unwrap();
+}
+
+#[tokio::test]
+async fn a_response_that_fails_before_any_text_is_retried_without_streaming() {
+    // A held-back `<` and a tool call came first: neither was shown or may be acted on.
+    let failed_stream = concat!(
+        "event: response.output_text.delta\ndata: {\"delta\":\"<\"}\n\n",
+        "event: response.function_call_arguments.delta\n",
+        "data: {\"call_id\":\"call-1\",\"name\":\"fixture_tool\",\"delta\":\"{}\"}\n\n",
+        "event: response.failed\n",
+        "data: {\"response\":{\"error\":{\"code\":\"server_error\"}}}\n\n",
+    );
+    let failed = concat!(
+        "event: response.failed\n",
+        "data: {\"response\":{\"error\":{\"code\":\"server_error\"}}}\n\n",
+    );
+    let done = "event: response.output_text.delta\ndata: {\"delta\":\"done\"}\n\n";
+    for (max_cost_usd, max_retries, last_model) in [
+        (None, 1, "gpt-5.5"),
+        (Some(0.05), 1, "gpt-5.5"),
+        (Some(0.05), 0, "backup-model"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (result, shown, models) = codex_turn(
+            home.path(),
+            max_cost_usd,
+            max_retries,
+            &[failed_stream, failed, done],
+        )
+        .await;
+        let result = result.unwrap();
+        assert_eq!(
+            result.messages.last().unwrap().content.as_deref(),
+            Some("done")
+        );
+        assert_eq!(shown, "");
+        assert_eq!(models, ["gpt-5.5", "gpt-5.5", last_model]);
+        assert_budget_is_settled(home.path());
+    }
+}
+
+#[tokio::test]
+async fn a_response_that_fails_after_text_is_reported_and_not_sent_again() {
+    // The error reads like a dropped connection during a tool call, which is otherwise resent.
+    let failed_stream = concat!(
+        "event: response.output_text.delta\ndata: {\"delta\":\"Partial answer\"}\n\n",
+        "event: response.function_call_arguments.delta\n",
+        "data: {\"call_id\":\"call-1\",\"name\":\"fixture_tool\",\"delta\":\"{\"}\n\n",
+        "event: response.failed\n",
+        "data: {\"response\":{\"error\":{\"message\":\"upstream timeout\"}}}\n\n",
+    );
+    let home = tempfile::tempdir().unwrap();
+    let (result, shown, models) = codex_turn(home.path(), Some(0.05), 1, &[failed_stream]).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        r#"LLM API error: response failed: {"message":"upstream timeout"}"#
+    );
+    assert_eq!(shown, "Partial answer");
+    assert_eq!(models, ["gpt-5.5"]);
+    assert_budget_is_settled(home.path());
+}

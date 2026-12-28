@@ -33,7 +33,7 @@ use hermes_core::{
     Message, MessageRole, StreamChunk, ToolCall, ToolError, ToolResult, ToolSchema, UsageStats,
 };
 
-use crate::api_bridge::CodexProvider;
+use crate::api_bridge::{is_response_failed, CodexProvider, RESPONSE_FAILED_PREFIX};
 use crate::bedrock::{
     bedrock_runtime_base_url, resolve_bedrock_region, BedrockProvider, BEDROCK_AUTH_MARKER,
 };

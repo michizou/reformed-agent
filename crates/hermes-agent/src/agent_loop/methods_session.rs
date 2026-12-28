@@ -216,7 +216,8 @@ impl AgentLoop {
         if matches!(
             err,
             AgentError::AuthFailed(_) | AgentError::RateLimited { .. } | AgentError::ContextTooLong
-        ) {
+        ) || is_response_failed(err)
+        {
             self.charge_session_budget(0.0)?;
         }
         Ok(())

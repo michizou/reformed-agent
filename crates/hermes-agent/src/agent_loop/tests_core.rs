@@ -703,6 +703,19 @@ fn classify_error_reads_status_codes_as_whole_tokens() {
         ("HTTP 413.", ErrorClass::ContextOverflow),
         ("status=502", ErrorClass::Retryable),
         ("API error 429, slow down", ErrorClass::RateLimit),
+        // A server fault passes; a failed response with no such code may not.
+        (
+            r#"response failed: {"code":"server_error"}"#,
+            ErrorClass::Retryable,
+        ),
+        (
+            r#"response failed: {"code":"invalid_prompt"}"#,
+            ErrorClass::Fatal,
+        ),
+        (
+            r#"API error 400: {"code":"server_error"}"#,
+            ErrorClass::Fatal,
+        ),
     ] {
         assert_eq!(classify_error(err), want, "{err}");
     }

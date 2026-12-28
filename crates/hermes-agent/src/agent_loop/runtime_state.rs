@@ -227,6 +227,7 @@ pub(crate) fn classify_error(err: &str) -> ErrorClass {
         || lower.contains("connection")
         || lower.contains("disconnected")
         || lower.contains("overloaded")
+        || (lower.contains(RESPONSE_FAILED_PREFIX) && lower.contains("server_error"))
     {
         ErrorClass::Retryable
     } else {
@@ -379,6 +380,8 @@ enum StreamCollectOutcome {
     Complete(LlmResponse),
     Interrupted(LlmResponse),
     LifetimeExceeded(Duration),
+    /// The provider failed the response before any text was shown.
+    ResponseFailed,
 }
 
 #[derive(Debug, Clone, Copy)]

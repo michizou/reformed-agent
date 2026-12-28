@@ -31,6 +31,44 @@ use crate::sse_buffer::SseEvents;
 
 const CODEX_RESPONSES_BETA_HEADER: &str = "responses=2026-02-06";
 
+/// Starts the message of every error made from a `response.failed` event.
+pub(crate) const RESPONSE_FAILED_PREFIX: &str = "response failed: ";
+
+/// The error for a `response.failed` event. The event repeats the request's instructions, tools
+/// and input, so only its error, or the reason or status in its place, is quoted, with secrets
+/// masked.
+fn response_failed_error(event: &Value, api_key: &str) -> AgentError {
+    let detail = [
+        "/response/error",
+        "/error",
+        "/response/incomplete_details/reason",
+    ]
+    .into_iter()
+    .filter_map(|pointer| event.pointer(pointer))
+    .find(|value| !value.is_null())
+    .map_or_else(
+        || {
+            let status = event.pointer("/response/status").and_then(Value::as_str);
+            format!("no reason given (status: {})", status.unwrap_or("unknown"))
+        },
+        |value| {
+            value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned)
+        },
+    );
+    AgentError::LlmApi(format!(
+        "{RESPONSE_FAILED_PREFIX}{}",
+        mask_with(&detail, api_key)
+    ))
+}
+
+/// Whether `err` was made by [`response_failed_error`]. Other errors only quote the prefix, if at
+/// all, after text of their own.
+pub(crate) fn is_response_failed(err: &AgentError) -> bool {
+    matches!(err, AgentError::LlmApi(message) if message.starts_with(RESPONSE_FAILED_PREFIX))
+}
+
 fn request_timeout_duration(seconds: Option<f64>) -> Option<Duration> {
     seconds.and_then(|value| {
         if value.is_finite() && value > 0.0 {
@@ -514,10 +552,7 @@ impl CodexProvider {
                     completed_response = json.get("response").cloned();
                 }
                 "response.failed" => {
-                    return Err(AgentError::LlmApi(format!(
-                        "response failed: {}",
-                        mask_with(&json.to_string(), api_key)
-                    )));
+                    return Err(response_failed_error(&json, api_key));
                 }
                 _ => {}
             }
@@ -752,10 +787,7 @@ impl LlmProvider for CodexProvider {
                         return;
                     }
                     "response.failed" => {
-                        yield Err(AgentError::LlmApi(format!(
-                            "response failed: {}",
-                            mask_with(&json.to_string(), &api_key)
-                        )));
+                        yield Err(response_failed_error(&json, &api_key));
                         return;
                     }
                     _ => {}
@@ -1194,7 +1226,7 @@ mod tests {
         assert!(streamed.message.content.is_none());
 
         let failed_url = serve_once(
-            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nevent: response.failed\ndata: {\"error\":\"Bad key made-up-plover-5150\"}\n\n",
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nevent: response.failed\ndata: {\"response\":{\"error\":{\"message\":\"Bad key made-up-plover-5150\"},\"instructions\":\"echoed prompt\"}}\n\n",
         )
         .await;
         let resp = reqwest::get(&failed_url).await.unwrap();
@@ -1204,8 +1236,71 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            r#"LLM API error: response failed: {"error":"Bad key ***"}"#
+            r#"LLM API error: response failed: {"message":"Bad key ***"}"#
         );
+    }
+
+    #[test]
+    fn a_failed_response_is_reported_without_the_request_it_repeats() {
+        for (event, detail) in [
+            (
+                serde_json::json!({
+                    "error": "outer",
+                    "response": {
+                        "error": {"code": "server_error", "message": "Bad key made-up-plover-5150"},
+                        "incomplete_details": {"reason": "content_filter"},
+                        "input": "echoed input",
+                        "status": "failed",
+                    },
+                }),
+                r#"{"code":"server_error","message":"Bad key ***"}"#,
+            ),
+            (
+                serde_json::json!({
+                    "error": "Bad key made-up-plover-5150",
+                    "response": {"error": null, "tools": ["echoed tool"]},
+                }),
+                "Bad key ***",
+            ),
+            (
+                serde_json::json!({
+                    "response": {
+                        "error": null,
+                        "incomplete_details": {"reason": "content_filter"},
+                        "instructions": "echoed prompt",
+                        "status": "failed",
+                    },
+                }),
+                "content_filter",
+            ),
+            (
+                serde_json::json!({
+                    "response": {
+                        "incomplete_details": null,
+                        "instructions": "echoed prompt",
+                        "status": "failed",
+                    },
+                }),
+                "no reason given (status: failed)",
+            ),
+            (
+                serde_json::json!({"response": {"instructions": "echoed prompt"}}),
+                "no reason given (status: unknown)",
+            ),
+        ] {
+            let err = response_failed_error(&event, "made-up-plover-5150");
+            assert_eq!(
+                err.to_string(),
+                format!("LLM API error: response failed: {detail}")
+            );
+            assert!(is_response_failed(&err), "{err}");
+        }
+        for other in [
+            AgentError::LlmApi("API error 500: response failed: upstream".into()),
+            AgentError::Gateway("response failed: upstream".into()),
+        ] {
+            assert!(!is_response_failed(&other), "{other}");
+        }
     }
 }
 

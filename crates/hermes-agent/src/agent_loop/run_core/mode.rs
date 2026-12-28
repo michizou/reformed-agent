@@ -245,6 +245,9 @@ async fn call_streaming_attempt(
         Ok(StreamCollectOutcome::Interrupted(partial)) => {
             handle_stream_interrupt(agent, state, partial, llm_span)
         }
+        Ok(StreamCollectOutcome::ResponseFailed) => {
+            call_blocking_attempt(agent, state, params).await
+        }
         Err(e @ AgentError::Config(_)) => LlmAttemptOutcome::EarlyReturn(Err(e)),
         Err(e) => {
             let api_elapsed = params.api_start.elapsed().as_millis() as u64;

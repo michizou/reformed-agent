@@ -68,7 +68,7 @@ async fn codex_stream_response_failed_masks_the_key_the_request_sent() {
     let server = MockServer::start().await;
     let body = format!(
         "event: response.failed\n\
-         data: {{\"type\":\"response.failed\",\"response\":{{\"error\":{{\"message\":\"Bad key {key} here\"}}}}}}\n\n"
+         data: {{\"type\":\"response.failed\",\"response\":{{\"error\":{{\"message\":\"Bad key {key} here\"}},\"instructions\":\"echoed prompt\"}}}}\n\n"
     );
     Mock::given(any())
         .respond_with(
@@ -86,7 +86,8 @@ async fn codex_stream_response_failed_masks_the_key_the_request_sent() {
         .unwrap()
         .unwrap_err()
         .to_string();
-    assert!(err.contains("response failed:"), "{err}");
-    assert!(err.contains("***"), "{err}");
-    assert!(!err.contains(key), "{err}");
+    assert_eq!(
+        err,
+        r#"LLM API error: response failed: {"message":"Bad key *** here"}"#
+    );
 }
