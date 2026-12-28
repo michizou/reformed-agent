@@ -517,7 +517,7 @@ impl GenericProvider {
         Self::apply_sampling_fields(&mut body, profile, max_tokens, temperature);
         if !tools.is_empty() {
             body["tools"] =
-                format_tools_for_openai_api_with_model(tools, effective_model, &self.base_url);
+                format_tools_for_openai_api_with_model(tools, wire_model, &self.base_url);
         }
         Self::merge_extra_body_fields(&mut body, request_extra_body.as_ref());
         self.apply_runtime_hints(&mut body, request_extra_body.as_ref());
