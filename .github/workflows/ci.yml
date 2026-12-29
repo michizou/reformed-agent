@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "master", "termux-android"]
+    branches: ["main", "master", "termux-android", "termux-main"]
   pull_request:
     # Fast Linux checks run on drafts too; heavier coverage, Windows, desktop,
     # cross-build and macOS jobs live in ci-ready.yml so drafts spare the pool.

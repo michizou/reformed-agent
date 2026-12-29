@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - "termux-android"
+      - "termux-main"
     tags:
       - "termux-v*"
 
