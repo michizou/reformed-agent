@@ -49,6 +49,113 @@ fn assistant_markdown_closes_unlabelled_fence_before_following_text() {
 }
 
 #[test]
+fn reformation_assistant_markdown_keeps_one_background_for_all_spans() {
+    if !crate::isolated_test_profile::enter(
+        "tui::rendering_tests::reformation_assistant_markdown_keeps_one_background_for_all_spans",
+    ) {
+        return;
+    }
+    std::env::set_var("HERMES_TUI_STRICT_DEFAULT_LANGUAGE", "off");
+    let theme = crate::theme::reformation_theme();
+    let styles = theme.resolved_styles();
+    let colors = theme.colors.to_ratatui_colors();
+    let content = "# 見出し\n- 箇条書き `code`\n> 引用\n```rust\nlet x = 1;\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n本文 日本語 `code` です";
+    let lines = render_assistant_markdown_lines(content, &styles, &colors, 76);
+    assert!(lines.len() >= 6, "{lines:?}");
+    let red = Color::Rgb(0x66, 0x02, 0x3C);
+    for line in &lines {
+        assert!(!line.spans.is_empty());
+        for span in &line.spans {
+            assert_eq!(
+                span.style.bg,
+                Some(red),
+                "line {:?} span {:?}",
+                line.to_string(),
+                span.content
+            );
+        }
+    }
+    assert_eq!(styles.tool_call.bg, Some(Color::Rgb(0x23, 0x29, 0x7A)));
+}
+
+fn is_wide_continuation(row: &[ratatui::buffer::Cell], x: usize, tint: Color) -> bool {
+    x > 0 && row[x - 1].bg == tint && UnicodeWidthStr::width(row[x - 1].symbol()) == 2
+}
+
+#[test]
+fn reformation_blocks_fill_rows_including_wide_glyph_trailing_cells() {
+    if !crate::isolated_test_profile::enter(
+        "tui::rendering_tests::reformation_blocks_fill_rows_including_wide_glyph_trailing_cells",
+    ) {
+        return;
+    }
+    std::env::set_var("HERMES_TUI_STRICT_DEFAULT_LANGUAGE", "off");
+    let mut app = build_test_app(&hermes_config::hermes_home());
+    let assistant = hermes_core::Message::assistant_with_tool_calls(
+        Some("日本語の説明と `code` と全角文字です。".to_string()),
+        vec![hermes_core::ToolCall {
+            id: "call-1".into(),
+            function: hermes_core::FunctionCall {
+                name: "read_file".into(),
+                arguments: r#"{"path":"日本語.txt"}"#.into(),
+            },
+            extra_content: None,
+        }],
+    );
+    app.messages = vec![hermes_core::Message::user("hi"), assistant];
+    let theme = crate::theme::reformation_theme();
+    let mut state = TuiState {
+        activity_lane_open: false,
+        ..TuiState::default()
+    };
+    let width = 60u16;
+    let height = 20u16;
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| render(frame, &app, &mut state, &theme))
+        .unwrap();
+    let cells = terminal.backend().buffer().content();
+    let w = usize::from(width);
+    let content_cols = 1..w - 2;
+    let red = Color::Rgb(0x66, 0x02, 0x3C);
+    let blue = Color::Rgb(0x23, 0x29, 0x7A);
+    let mut red_rows = 0usize;
+    let mut blue_rows = 0usize;
+    for y in 1..usize::from(height) - 4 {
+        let row = &cells[y * w..(y + 1) * w];
+        let has_red = content_cols.clone().any(|x| row[x].bg == red);
+        let has_blue = content_cols.clone().any(|x| row[x].bg == blue);
+        if has_red {
+            red_rows += 1;
+            assert!(
+                content_cols
+                    .clone()
+                    .all(|x| row[x].bg == red || is_wide_continuation(row, x, red)),
+                "row {y} has background gaps: {:?}",
+                content_cols
+                    .clone()
+                    .map(|x| (row[x].symbol(), row[x].bg))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if has_blue {
+            blue_rows += 1;
+            assert!(
+                content_cols
+                    .clone()
+                    .all(|x| row[x].bg == blue || is_wide_continuation(row, x, blue)),
+                "row {y} has tool background gaps"
+            );
+        }
+    }
+    assert!(
+        red_rows > 0 && blue_rows > 0,
+        "red={red_rows} blue={blue_rows}"
+    );
+}
+
+#[test]
 fn rendering_accepts_a_zero_width_or_height() {
     if !crate::isolated_test_profile::enter(
         "tui::rendering_tests::rendering_accepts_a_zero_width_or_height",

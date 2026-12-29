@@ -1,3 +1,25 @@
+/// Extend a row that contains a block background (assistant/tool tint) across
+/// the whole transcript width. Ratatui resets the hidden cell of a wide glyph
+/// to the default style, and lines end where their text ends; without this the
+/// tint has ragged edges and 2-cell glyphs leave notches.
+fn extend_block_row_backgrounds(
+    buf: &mut ratatui::buffer::Buffer,
+    area: Rect,
+    base_bg: Color,
+) {
+    for y in area.top()..area.bottom() {
+        let row_bg = (area.left()..area.right())
+            .map(|x| buf[(x, y)].bg)
+            .find(|bg| *bg != base_bg && *bg != Color::Reset);
+        let Some(row_bg) = row_bg else {
+            continue;
+        };
+        for x in area.left()..area.right() {
+            buf[(x, y)].set_bg(row_bg);
+        }
+    }
+}
+
 fn render_messages(
     frame: &mut Frame,
     app: &App,
@@ -181,6 +203,7 @@ fn render_messages(
             .scroll((top_visual_row_u16, 0)),
         content_area,
     );
+    extend_block_row_backgrounds(frame.buffer_mut(), content_area, colors.background);
 
     if total_visual_rows > viewport_rows {
         let scrollbar_area = Rect {
