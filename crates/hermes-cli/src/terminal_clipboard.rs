@@ -10,6 +10,40 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
+#[cfg(target_os = "android")]
+mod arboard {
+    use std::fmt;
+
+    #[derive(Debug)]
+    pub enum Error {
+        ClipboardNotSupported,
+    }
+
+    impl fmt::Display for Error {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                Error::ClipboardNotSupported => {
+                    write!(f, "clipboard is not supported on Android")
+                }
+            }
+        }
+    }
+
+    impl std::error::Error for Error {}
+
+    pub struct Clipboard;
+
+    impl Clipboard {
+        pub fn new() -> Result<Self, Error> {
+            Err(Error::ClipboardNotSupported)
+        }
+
+        pub fn set_text(&mut self, _text: String) -> Result<(), Error> {
+            Err(Error::ClipboardNotSupported)
+        }
+    }
+}
+
 /// How long tmux may take, in tries 10 ms apart, before the text goes to the
 /// terminal instead.
 const TMUX_TRIES: u32 = 200;
