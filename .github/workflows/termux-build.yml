@@ -1,17 +1,25 @@
 name: Termux (Android) and Linux build
 
 # Builds the patched fork for Android/aarch64 (Termux), Linux x86_64 and Linux
-# aarch64 on GitHub runners. Manual runs upload workflow artifacts; tags
-# `termux-v*` also attach all archives and a combined SHA256SUMS to a GitHub
-# release.
+# aarch64 on GitHub runners. Pushes to `termux-android` and manual runs upload
+# workflow artifacts; tags `termux-v*` also attach all archives and a combined
+# SHA256SUMS to a GitHub release.
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "termux-android"
     tags:
       - "termux-v*"
 
 permissions:
   contents: write
+
+# Only the newest push for a branch keeps building; tag releases are never
+# cancelled by a later push.
+concurrency:
+  group: termux-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type != 'tag' }}
 
 jobs:
   build-aarch64-android:
