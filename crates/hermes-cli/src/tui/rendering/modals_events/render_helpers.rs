@@ -566,6 +566,23 @@ fn truncate_display_width(text: &str, max_width: usize) -> String {
     out
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 1 {
+        return "…".to_string();
+    }
+    let take = max_chars.saturating_sub(1);
+    let mut out: String = text.chars().take(take).collect();
+    out.push('…');
+    out
+}
+
 fn fit_status_line(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();

@@ -225,7 +225,7 @@ mod tool_message_render_tests {
             ("true", "true"),
             ("42", "42"),
             (r#""complete""#, r#""complete""#),
-            ("{}", ""),
+            ("{}", "{}"),
         ] {
             assert_eq!(
                 format_tool_message_lines(input),

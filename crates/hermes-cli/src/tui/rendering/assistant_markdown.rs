@@ -212,18 +212,23 @@ fn render_assistant_markdown_lines(
                 .add_modifier(Modifier::ITALIC),
         )]));
     }
-    // Themes that tint assistant text (e.g. reformation's crimson block) must
-    // use one background for every span in the message: inline code, code
-    // blocks, tables, headings and the indent prefix otherwise punch holes.
+    // Themes that tint assistant text (e.g. a custom reply backdrop) must use
+    // one background for every span in the message: inline code, code blocks,
+    // tables, headings and the indent prefix otherwise punch holes.
     if let Some(block_bg) = styles.assistant_response.bg {
+        let tinted = block_bg != colors.background;
         for line in &mut rendered {
             if line.spans.is_empty() {
-                line.spans
-                    .push(Span::styled(" ", Style::default().bg(block_bg)));
+                if tinted {
+                    line.spans
+                        .push(Span::styled(" ", Style::default().bg(block_bg)));
+                }
                 continue;
             }
-            for span in &mut line.spans {
-                span.style = span.style.bg(block_bg);
+            if tinted {
+                for span in &mut line.spans {
+                    span.style = span.style.bg(block_bg);
+                }
             }
         }
     }

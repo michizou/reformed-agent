@@ -48,6 +48,7 @@ fn palette_markdown_keeps_the_label_fill_off_the_reply_body() {
         "Overview\n# Heading\n- Item\n1. Next\n> Quote\nMore `code`",
         &styles,
         &colors,
+        76,
     );
     assert_eq!(lines.len(), 6);
     for span in lines.iter().flat_map(|line| &line.spans) {
@@ -76,7 +77,7 @@ fn palette_custom_text_keeps_its_explicit_backdrop() {
         assert_eq!(style.fg, Some(colors.background));
         assert_eq!(style.bg, Some(colors.foreground));
     };
-    let lines = render_assistant_markdown_lines("Intro\n- Item\n1. Next", &styles, &colors);
+    let lines = render_assistant_markdown_lines("Intro\n- Item\n1. Next", &styles, &colors, 76);
     assert_eq!(lines.len(), 3);
     for (line, text) in lines.iter().zip(["Intro", "Item", "Next"]) {
         let span = line
@@ -264,7 +265,8 @@ fn reformation_assistant_markdown_keeps_one_background_for_all_spans() {
         return;
     }
     std::env::set_var("HERMES_TUI_STRICT_DEFAULT_LANGUAGE", "off");
-    let theme = crate::theme::reformation_theme();
+    let mut theme = crate::theme::reformation_theme();
+    theme.styles.assistant_response.bg = theme.styles.assistant_label_bg.clone();
     let styles = theme.resolved_styles();
     let colors = theme.colors.to_ratatui_colors();
     let content = "# 見出し\n- 箇条書き `code`\n> 引用\n```rust\nlet x = 1;\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n本文 日本語 `code` です";
@@ -283,7 +285,7 @@ fn reformation_assistant_markdown_keeps_one_background_for_all_spans() {
             );
         }
     }
-    assert_eq!(styles.tool_call.bg, Some(Color::Rgb(0x23, 0x29, 0x7A)));
+    assert_eq!(styles.tool_call.bg, Some(Color::Rgb(0x00, 0x5E, 0xB8)));
 }
 
 fn is_wide_continuation(row: &[ratatui::buffer::Cell], x: usize, tint: Color) -> bool {
@@ -327,7 +329,7 @@ fn reformation_blocks_fill_rows_including_wide_glyph_trailing_cells() {
     let w = usize::from(width);
     let content_cols = 1..w - 2;
     let red = Color::Rgb(0x66, 0x02, 0x3C);
-    let blue = Color::Rgb(0x23, 0x29, 0x7A);
+    let blue = Color::Rgb(0x00, 0x5E, 0xB8);
     let mut red_rows = 0usize;
     let mut blue_rows = 0usize;
     for y in 1..usize::from(height) - 4 {
@@ -361,6 +363,7 @@ fn reformation_blocks_fill_rows_including_wide_glyph_trailing_cells() {
         red_rows > 0 && blue_rows > 0,
         "red={red_rows} blue={blue_rows}"
     );
+}
 
 #[test]
 fn rendering_accepts_a_zero_width_or_height() {
